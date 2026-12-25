@@ -120,7 +120,7 @@ float bankDensity(vec3 p, float h) {
   if (e <= 0.0) return 0.0;
   vec3 w = vec3(p.x + uCloudDrift.x * 0.5, h, p.z + uCloudDrift.y * 0.5);
   float n = textureLod(tNoise3, w / 1500.0, 0.0).r * 0.62 + textureLod(tNoise3, w / 420.0, 0.0).r * 0.38;
-  float d = e * 1.05 - (1.0 - n) * 1.02;
+  float d = e * 1.10 - (1.0 - n) * 1.34;
   d -= (1.0 - textureLod(tNoise3, w / 130.0, 0.0).g) * 0.12;
   return smoothstep(0.0, 0.55, d) * 0.0052 * uBank;
 }

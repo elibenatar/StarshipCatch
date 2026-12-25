@@ -61,7 +61,7 @@ void bank(vec3 rd, float muUp) {
     if (b < 1e-6) continue;
     float od = 0.0; for (int j = 1; j < 5; j++) od += bankDensity(p + uSun * float(j * j) * 34.0, h + uSun.y * float(j * j) * 34.0) * float(2 * j - 1) * 34.0;
     vec3 S1 = sun * (exp(-od) * 0.7 + exp(-od * 0.25) * 0.3) * ph * 4.6 + amb * 0.95;
-    float at = exp(-b * dt); L += T * S1 * mix(vec3(0.90, 0.80, 0.68), vec3(0.95, 0.93, 0.88), smoothstep(0.0, 1.4, od)) * 0.86 * (1.0 - at);
+    float at = exp(-b * dt); L += T * S1 * mix(vec3(0.88, 0.82, 0.70), vec3(0.93, 0.94, 0.89), smoothstep(0.0, 1.4, od)) * 0.74 * (1.0 - at);
     float w = T * (1.0 - at); wd += t * w; ws += w; T *= at;
   }
   if (ws <= 0.0) return;

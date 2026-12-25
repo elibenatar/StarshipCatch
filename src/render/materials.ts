@@ -74,7 +74,7 @@ const STEEL = /* glsl */ `
 `;
 
 export function boosterSteel() {
-  return surface({ color: new Color(0.71, 0.70, 0.685), metalness: 1, roughness: 0.2 }, {
+  return surface({ color: new Color(0.639, 0.602, 0.548), metalness: 1, roughness: 0.2 }, {
     uniforms: { uScorch: surf.uScorch, uHeatV: surf.uHeatV, uFrost: surf.uFrost },
     head: 'uniform float uScorch, uHeatV, uFrost;',
     body: STEEL + /* glsl */ `

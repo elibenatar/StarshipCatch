@@ -91,18 +91,18 @@ void main() {
         float lv, d = engine(k, q + sway, s, lv);
         if (lv < 0.03) continue;
         float rj = 0.60 + s * 0.013 + 0.0004 * s * s;
-        float edge = d + (w2 - 0.5) * (0.12 + s * 0.045) + (w3 - 0.5) * (0.05 + s * 0.016);
+        float edge = d + (w2 - 0.5) * (0.12 + s * 0.060) + (w3 - 0.5) * (0.06 + s * 0.026);
         float body = smoothstep(rj * 1.12, rj * 0.5, edge);
         float fray = smoothstep(Lj * (0.72 + 0.5 * w1) , Lj * 0.22, s + (w2 - 0.5) * s * 0.75);
         float cell = 3.3 * sqrt(0.45 + 0.7 * lv), ph = fract(s / cell + 0.1) - 0.5;
         float dia = exp(-ph * ph * 46.0) * exp(-d * d / (rj * rj) * 4.5) * exp(-s / 30.0);
         float rim = smoothstep(rj * 0.45, rj * 0.95, edge) * body;
-        float a = smoothstep(4.0, Lj * 0.75, s);
-        vec3 c = mix(vec3(0.70, 0.62, 1.0), vec3(1.0, 0.52, 0.60), a);
-        c = mix(c, vec3(1.0, 0.44, 0.52), rim * 0.55);
+        float a = smoothstep(3.0, Lj * 0.55, s);
+        vec3 c = mix(vec3(0.76, 0.66, 1.0), vec3(1.0, 0.44, 0.50), a);
+        c = mix(c, vec3(1.0, 0.36, 0.44), rim * 0.6);
         float m = body * fray * (0.35 + 0.65 * lv) * dense;
         em += c * m * (3.6 + 9.0 * exp(-s / 7.0)) + vec3(0.93, 0.90, 1.0) * dia * fray * lv * dense * 30.0;
-        ab += m * 0.34;
+        ab += m * 0.24;
       }
       // a thin pink breath of entrained air around the bundle
       float R = uRc + 0.5 + s * 0.05, h = exp(-pow(rr / R, 2.0) * 1.8) * smoothstep(0.35, 0.8, w1) * smoothstep(Lj * 1.05, Lj * 0.2, s) * uPower * dense;
