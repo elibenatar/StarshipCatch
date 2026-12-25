@@ -30,10 +30,10 @@ uniform vec3 uFireCol;
 uniform float uFrame;
 
 vec3 transTo(float h, float mu) {
-  return texture(tTrans, vec2(sign(mu) * sqrt(abs(mu)) * 0.5 + 0.5, sqrt(clamp(h / H_TOP, 0.0, 1.0))) * vec2(255.0/256.0, 63.0/64.0) + vec2(0.5/256.0, 0.5/64.0)).rgb;
+  return textureLod(tTrans, vec2(sign(mu) * sqrt(abs(mu)) * 0.5 + 0.5, sqrt(clamp(h / H_TOP, 0.0, 1.0))) * vec2(255.0/256.0, 63.0/64.0) + vec2(0.5/256.0, 0.5/64.0), 0.0).rgb;
 }
 vec3 multiAt(float h, float mu) {
-  return texture(tMulti, vec2(mu * 0.5 + 0.5, sqrt(clamp(h / (H_TOP * 0.6), 0.0, 1.0))) * (31.0/32.0) + 0.5/32.0).rgb;
+  return textureLod(tMulti, vec2(mu * 0.5 + 0.5, sqrt(clamp(h / (H_TOP * 0.6), 0.0, 1.0))) * (31.0/32.0) + 0.5/32.0, 0.0).rgb;
 }
 float ign(vec2 p) { return fract(52.9829189 * fract(dot(p, vec2(0.06711056, 0.00583715)))); }
 float hash21(vec2 p) { vec3 q = fract(vec3(p.xyx) * 0.1031); q += dot(q, q.yzx + 33.33); return fract((q.x + q.y) * q.z); }
@@ -75,7 +75,7 @@ float phaseM(float c) { return hg(c, 0.78) * 0.85 + hg(c, 0.2) * 0.15; }
 #define C_TOP 2500.0
 float cloudCover(vec2 xz) {
   vec2 p = xz + uCloudDrift;
-  float a = texture(tNoise, p / 61000.0).r, b = texture(tNoise, p / 17000.0 + 0.37).g;
+  float a = textureLod(tNoise, p / 61000.0, 0.0).r, b = textureLod(tNoise, p / 17000.0 + 0.37, 0.0).g;
   float c = textureLod(tNoise, p / 420000.0 + 0.11, 0.0).r;
   float n = a * 0.44 + b * 0.27 + c * 0.55;
   return smoothstep(1.04 - uCover, 1.30 - uCover, n);
@@ -141,7 +141,7 @@ vec3 shadeGround(vec3 rd, float t, vec2 g, vec2 gx, vec2 gy, bool rough) {
     mask = mix(mask, textureGrad(tM2, u2, a, b).rg, w2);
   } else if (g.x < -940000.0 || abs(g.y) > 640000.0 && g.x < 300000.0) {
     // beyond the data: dry land with some variation
-    float n = texture(tNoise, g / 900000.0).r;
+    float n = textureLod(tNoise, g / 900000.0, 0.0).r;
     float land = smoothstep(0.42, 0.5, n + 0.12);
     alb = mix(alb, mix(vec3(0.09, 0.10, 0.06), vec3(0.2, 0.16, 0.11), n), land); mask.x = 1.0 - land;
   }
@@ -167,6 +167,8 @@ vec3 shadeGround(vec3 rd, float t, vec2 g, vec2 gx, vec2 gy, bool rough) {
     // scrub on the darker, vegetated ground
     float scrub = smoothstep(0.54, 0.66, a.b) * k * smoothstep(0.16, 0.07, alb.r);
     alb = mix(alb, vec3(0.028, 0.038, 0.016), scrub * 0.75);
+    float bush = smoothstep(0.55, 0.68, noiseMix(g + 3.0, gx, gy, 37.0).g) * k * smoothstep(3.0, 0.3, px) * smoothstep(0.42, 0.2, alb.r);
+    alb = mix(alb, alb * vec3(0.38, 0.45, 0.30), bush * 0.8);
     n = normalize(n + vec3(a.g - 0.5, 0.0, a.b - 0.5) * 0.35 * k * smoothstep(8.0, 0.3, px));
   }
   float mu = dot(up, uSun);
@@ -199,7 +201,9 @@ vec3 shadeGround(vec3 rd, float t, vec2 g, vec2 gx, vec2 gy, bool rough) {
     vec3 wc = body * (1.0 - fres) + refl * fres + sunL * spec * max(mu, 0.0);
     // surf along the beach by the pad
     if (!rough && r < 9000.0) {
-      float sh = g.x - (690.0 + g.y * 0.085 + 9.0 * sin(g.y * 0.006));
+      // cubic fitted to the waterline in the imagery, 14 m rms
+      float km = g.y * 0.001;
+      float sh = g.x - (732.0 + km * (77.3 + km * (3.37 - km * 0.572)) + 9.0 * sin(g.y * 0.006));
       float wav = noiseAt(g + vec2(uTime * 1.2, 0.0), gx, gy, 90.0).r;
       float s1 = fract(sh / 46.0 + uTime * 0.045 + wav * 0.8);
       float foam = smoothstep(0.82, 0.99, s1) * smoothstep(210.0, 20.0, sh) * smoothstep(-25.0, 8.0, sh) * smoothstep(0.35, 0.65, noiseAt(g, gx, gy, 14.0).r + wav * 0.3);
@@ -213,12 +217,12 @@ vec3 shadeGround(vec3 rd, float t, vec2 g, vec2 gx, vec2 gy, bool rough) {
   col += (alb * (1.0 - water) + 0.03 * water) / PI * uFireCol * max(L.y, 0.0) / (sqrt(d2) * (d2 + 400.0));
   if (uNight > 0.0) {
     vec2 q = g - vec2(110.0, 10.0);
-    col += alb * vec3(1.0, 0.86, 0.66) * uPad * exp(-dot(q, q) / 52000.0);
+    col += alb * vec3(1.0, 0.86, 0.66) * uPad * 2.4 * exp(-dot(q, q) / 52000.0);
     vec2 cell = floor(g / 55.0);
     float spark = px < 55.0 ? step(0.74, hash21(cell)) * smoothstep(17.0, 3.0, length(fract(g / 55.0) * 55.0 - 27.5)) * 6.0 : 1.0;
     spark = mix(spark, 0.55 + noiseAt(g, gx, gy, 2600.0).g * 0.9, smoothstep(12.0, 55.0, px));
     vec3 lc = mix(vec3(1.0, 0.62, 0.28), vec3(1.0, 0.88, 0.7), hash21(cell + 3.0));
-    col += lc * mask.g * mask.g * spark * uNight * 0.055;
+    col += lc * mask.g * mask.g * spark * uNight * 0.26;
   }
   return col;
 }
@@ -232,7 +236,7 @@ vec3 stars(vec3 d) {
   if (h < 0.9935) return vec3(0.0);
   float b = pow((h - 0.9935) / 0.0065, 3.0);
   float s = smoothstep(0.32, 0.0, length(f - (vec3(hash31(c + 1.0), hash31(c + 2.0), hash31(c + 3.0)) - 0.5) * 0.4));
-  return mix(vec3(1.0, 0.8, 0.62), vec3(0.72, 0.84, 1.0), hash31(c + 9.0)) * s * (0.05 + b * 1.4) * 0.022;
+  return mix(vec3(1.0, 0.8, 0.62), vec3(0.72, 0.84, 1.0), hash31(c + 9.0)) * s * (0.05 + b * 1.4) * 0.05;
 }
 // Light and transmittance along the view ray up to tMax. cloud = (premultiplied light, coverage), tc its distance.
 vec3 marchAir(vec3 rd, float muUp, float tMax, int N, float jitter, vec4 cloud, float tc, inout vec3 T) {

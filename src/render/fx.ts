@@ -21,7 +21,7 @@ uniform vec3 uCamL, uCamW, uBoxA, uBoxB;
 uniform int uSteps;
 float ign(vec2 p) { return fract(52.9829189 * fract(dot(p, vec2(0.06711056, 0.00583715)))); }
 float sceneDist(vec3 rdW) {
-  float z = texture(tDepth, gl_FragCoord.xy / uRes).r;
+  float z = textureLod(tDepth, gl_FragCoord.xy / uRes, 0.0).r;
   if (z >= 1.0) return 1e9;
   return uNF.x * uNF.y / (uNF.y - z * (uNF.y - uNF.x)) / max(dot(rdW, uFwdV), 0.02);
 }
@@ -241,7 +241,7 @@ uniform sampler2D tDepth; uniform sampler3D tNoise3; uniform vec2 uRes, uNF; uni
 uniform vec3 uSunC, uAmbC, uSunD, uFireRel, uFireC;
 void main() {
   float r = length(vQ); if (r > 1.0) discard;
-  float z = texture(tDepth, gl_FragCoord.xy / uRes).r;
+  float z = textureLod(tDepth, gl_FragCoord.xy / uRes, 0.0).r;
   float vz = z >= 1.0 ? 1e9 : uNF.x * uNF.y / (uNF.y - z * (uNF.y - uNF.x));
   float soft = clamp((vz - vD) / max(vM.x * 0.6, 0.2), 0.0, 1.0);
   soft *= smoothstep(0.0, 1.0, (vD - uNF.x) / max(vM.x * 0.7, 0.5));

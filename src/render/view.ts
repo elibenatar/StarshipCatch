@@ -15,7 +15,7 @@ const LIGHT: Record<TimeOfDay, { el: number; az: number; power: number; exp: num
   dawn: { el: 8, az: 112, power: 21, exp: 0.78, night: 0 },
   midday: { el: 50, az: 165, power: 21, exp: 0.36, night: 0 },
   sunset: { el: 6, az: 247, power: 21, exp: 0.85, night: 0 },
-  night: { el: 38, az: 205, power: 0.055, exp: 7.5, night: 1 },
+  night: { el: 38, az: 205, power: 0.2, exp: 5.6, night: 1 },
 };
 
 const Y = new Vector3(0, 1, 0);
@@ -54,7 +54,7 @@ export class View {
     const c = L.shadow.camera; c.left = c.bottom = -135; c.right = c.top = 135; c.near = 10; c.far = 900;
     scene.add(L, L.target, this.fire);
     for (const [x, z] of [[78, -62], [78, 62], [-30, 74]]) {
-      const s = new SpotLight(0xffe6c0, 0, 0, 0.62, 0.7, 2);
+      const s = new SpotLight(0xffe6c0, 0, 0, 0.72, 0.8, 2);
       s.userData.at = new Vector3(x, 14, z); s.target = new Object3D();
       scene.add(s, s.target); this.floods.push(s);
     }
@@ -178,7 +178,7 @@ export class View {
       }
     }
     // cold vapour from the vents after the catch, and while falling
-    const vent = s.outcome === 'caught' ? 26 : s.lit === 0 && thin > 0.05 && s.speed < 220 ? 9 : 0;
+    const vent = s.outcome === 'caught' ? 26 : s.lit === 0 && s.speed < 60 ? 9 : 0;
     this.acc.vent += dt * vent;
     while (this.acc.vent > 1) {
       this.acc.vent--;
@@ -259,7 +259,7 @@ export class View {
     u.uFireCol.value.set(1, 0.62, 0.36).multiplyScalar(this.fire.intensity * 9);
     for (const f of this.floods) {
       f.position.copy(f.userData.at as Vector3).sub(O); f.target.position.set(6, 78, 0).sub(O);
-      f.intensity = night * 5200;
+      f.intensity = night * 17000;
     }
     u.uNight.value = night; surf.uLamp.value = night || (this.tod !== 'midday' ? 0.12 : 0); u.uPad.value = night * 0.75;
     const drift = s.wind.speed * 1.3;
@@ -268,7 +268,7 @@ export class View {
     // exposure: open up at night, stop down in space and in front of a big fire
     const E = LIGHT[this.tod];
     const alt = Math.max(s.alt, 0), space = smoothstep(9000, 45000, alt);
-    let exp = lerp(E.exp, night ? 5.5 : 0.34, space);
+    let exp = lerp(E.exp, night ? 6.5 : 0.34, space);
     exp *= night ? lerp(1, 0.42, clamp(pw, 0, 1)) : 1;
     if (gone) exp *= lerp(1, 0.7, clamp(this.burnT / 14, 0, 1) ** 4);
     P.exposure += (exp - P.exposure) * Math.min(1, dt * 2.2 + (this.time < 0.5 ? 1 : 0));

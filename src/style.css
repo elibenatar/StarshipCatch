@@ -114,6 +114,7 @@ footer { grid-column: 1 / -1; font-size: 13px; color: rgba(255, 255, 255, .62); 
 .sheet .controls { width: auto; padding: 18px 0 0; background: none; }
 .vol { display: flex; gap: 14px; align-items: center; margin-top: 16px; }
 .vol input { flex: 1; accent-color: #fff; }
+#result:focus { outline: none; }
 #result { place-items: center start; padding-left: clamp(20px, 7vw, 110px); background: linear-gradient(90deg, rgba(3, 7, 12, .72), transparent 62%); }
 #r-score { margin-top: 14px; }
 #r-score .line { display: grid; grid-template-columns: 1fr auto 62px; gap: 14px; padding: 7px 0; border-top: 1px solid rgba(255, 255, 255, .16); }

@@ -1,4 +1,4 @@
-import { BufferGeometry, Color, Group, InstancedMesh, Matrix4, Mesh, Quaternion, Vector3, type IUniform, type Material } from 'three';
+import { BufferGeometry, Color, Group, InstancedBufferAttribute, InstancedMesh, Matrix4, Mesh, Quaternion, Vector3, type Material } from 'three';
 import { Builder, lathe, plate, type P3 } from './geo.ts';
 import { bellMat, boosterSteel, finMat, flapMat, shipHull, structure } from './materials.ts';
 import { BOOSTER, SHIP, type EngineDef } from '../sim/specs.ts';
@@ -21,43 +21,45 @@ function bell(rExit: number, len: number, rThroat: number): BufferGeometry {
 
 class EngineSet {
   readonly group = new Group();
-  readonly glow: IUniform<number> = { value: 0 };
   private readonly meshes: { mesh: InstancedMesh; idx: number[]; len: number }[] = [];
   private readonly m = new Matrix4(); private readonly q = new Quaternion(); private readonly p = new Vector3(); private readonly one = new Vector3(1, 1, 1);
 
   constructor(private readonly defs: EngineDef[], y: number) {
-    const mat = bellMat(this.glow);
+    const mat = bellMat();
     for (const vac of [false, true]) {
       const idx = defs.map((d, i) => (d.vac === vac ? i : -1)).filter((i) => i >= 0);
       if (!idx.length) continue;
       const len = vac ? 3.0 : 1.75;
-      const im = new InstancedMesh(vac ? bell(1.18, len, 0.2) : bell(0.64, len, 0.19), mat, idx.length);
+      const g = vac ? bell(1.18, len, 0.2) : bell(0.64, len, 0.19);
+      g.setAttribute('aLit', new InstancedBufferAttribute(new Float32Array(idx.length), 1));
+      const im = new InstancedMesh(g, mat, idx.length);
       im.castShadow = false; im.receiveShadow = true; im.frustumCulled = false;
       this.meshes.push({ mesh: im, idx, len });
       this.group.add(im);
     }
     this.group.position.y = y;
-    this.update(0, 0, 0);
+    this.update(0, 0, () => 0);
   }
   /** Swivel the gimballed engines; angles are about body x and z. */
-  update(gx: number, gz: number, power: number) {
-    this.glow.value = power;
+  update(gx: number, gz: number, level: (i: number) => number) {
     for (const { mesh: im, idx, len } of this.meshes) {
+      const lit = im.geometry.attributes.aLit as InstancedBufferAttribute;
       idx.forEach((i, k) => {
+        lit.setX(k, level(i));
         const d = this.defs[i];
         this.q.identity();
         if (d.gimbal) this.q.setFromAxisAngle(this.p.set(gx, 0, gz).length() > 1e-5 ? this.p.normalize() : this.p.set(1, 0, 0), Math.hypot(gx, gz));
         this.m.compose(this.p.set(d.x, len * 0.0, d.z), this.q, this.one);
         im.setMatrixAt(k, this.m);
       });
-      im.instanceMatrix.needsUpdate = true;
+      im.instanceMatrix.needsUpdate = true; lit.needsUpdate = true;
     }
   }
 }
 
 /** One waffle fin lying flat (airflow along y), rooted at the origin and reaching along +x. */
 function gridFin(): BufferGeometry {
-  const L = 7.4, W = 6.3, H = 1.05, t = 0.055;
+  const L = 7.4, W = 6.3, H = 0.72, t = 0.05;
   const half = (x: number) => (W / 2) * (x < 1.4 ? 0.62 + (0.38 * x) / 1.4 : x > L - 1.5 ? 1 - 0.26 * ((x - L + 1.5) / 1.5) ** 2 : 1);
   const b = new Builder();
   const blade = (x0: number, z0: number, x1: number, z1: number, th: number, h = H) => {
@@ -73,7 +75,7 @@ function gridFin(): BufferGeometry {
   blade(0.5, -half(0.5), 0.5, half(0.5), 0.22, H + 0.25);
   blade(L, -half(L), L, half(L), 0.13, H + 0.12);
   // diagonal lattice clipped to the outline
-  const cell = 0.92;
+  const cell = 1.05;
   const inside = (x: number, z: number) => x > 0.5 && x < L && Math.abs(z) < half(x);
   for (const s of [-1, 1]) for (let k = -14; k < 24; k++) {
     let start: [number, number] | null = null, last: [number, number] = [0, 0];
@@ -152,7 +154,7 @@ export function buildBooster(): VehicleModel {
   return {
     root, engines,
     update(s) {
-      engines.update(s.gimbal.x * BOOSTER.gimbalMax, s.gimbal.z * BOOSTER.gimbalMax, clamp(s.lit / 13, 0, 1) * (s.thrust > 0 ? 1 : 0) + (s.lit ? 0.35 : 0));
+      engines.update(s.gimbal.x * BOOSTER.gimbalMax, s.gimbal.z * BOOSTER.gimbalMax, (i) => s.engines[i].level);
       const d = 22 * DEG;
       // the two side fins do pitch and roll, the third yaw and roll
       fins[0].rotation.x = clamp(s.surf.x + s.surf.y * 0.6, -1, 1) * d;
@@ -218,7 +220,7 @@ export function buildShip(): VehicleModel {
     root, engines,
     update(s) {
       const booster = s.spec.kind === 'booster';
-      engines.update(booster ? 0 : s.gimbal.x * SHIP.gimbalMax, booster ? 0 : s.gimbal.z * SHIP.gimbalMax, booster ? 1 : s.lit ? 0.6 + s.thrust / 1.2e7 : 0);
+      engines.update(booster ? 0 : s.gimbal.x * SHIP.gimbalMax, booster ? 0 : s.gimbal.z * SHIP.gimbalMax, (i) => (booster ? (s.t > 0.8 ? 1 : 0) : s.engines[i].level));
       // flaps lie folded back when upright, spread when broadside; differential folds steer
       const spread = booster ? 0.0 : clamp(1 - Math.abs(s.va.length() < 8 ? 1 : s.va.dot(this.root.userData.nose as Vector3) / s.va.length()) * 1.2, 0, 1);
       fold += (spread - fold) * 0.06;

@@ -30,8 +30,8 @@ export class Input {
     const c = e.code;
     if (c in AXES || /^(Digit[1-8]|Space|Backspace|ShiftLeft|ShiftRight|ControlLeft|Comma|Period|Key[RFZXTGVCPH]|Escape)$/.test(c)) e.preventDefault();
     this.down.add(c);
-    if (e.repeat || !s) return;
-    switch (c) {
+    if (e.repeat) return;
+    switch (c) { // these also work while paused
       case 'Escape': case 'KeyP': return this.act({ type: 'pause' });
       case 'Backspace': return this.act({ type: 'restart' });
       case 'KeyV': return this.act({ type: 'camera' });
@@ -40,7 +40,7 @@ export class Input {
       case 'Comma': return this.act({ type: 'warp', d: -1 });
       case 'Period': return this.act({ type: 'warp', d: 1 });
     }
-    if (s.finished) return;
+    if (!s || s.finished) return;
     if (/^Digit[1-3]$/.test(c)) return s.setGroup(+c[5]);
     if (/^Digit[4-8]$/.test(c)) return s.setMode(MODE_KEYS(s.spec.kind)[+c[5] - 4][1]);
     if (c === 'Space') return s.ignited ? s.cut() : s.ignite();

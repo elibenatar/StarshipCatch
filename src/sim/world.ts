@@ -13,7 +13,7 @@ const OMEGA_E = 7.2921159e-5;
 export const EARTH_SPIN = new Vector3(0, Math.sin(LAT), -Math.cos(LAT)).multiplyScalar(OMEGA_E);
 
 /** x of the beach east of the pad; beyond it is the Gulf. */
-export const SHORELINE_X = 680;
+export const SHORELINE_X = 745;
 
 /** Height above the sphere, numerically stable near the ground. */
 export function altitude(p: Vector3): number {

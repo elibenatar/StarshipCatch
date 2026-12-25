@@ -74,7 +74,7 @@
         <label><input type="radio" name="quality" value="low"><span>Low</span></label><label><input type="radio" name="quality" value="medium"><span>Medium</span></label><label><input type="radio" name="quality" value="high" checked><span>High</span></label><label><input type="radio" name="quality" value="ultra"><span>Ultra</span></label>
       </fieldset>
       <label class="check"><input type="checkbox" name="guidance" checked><span>Show coaching and target markers</span></label>
-      <div class="go"><button type="submit" class="main">Fly</button><button type="button" id="demo">Watch the autopilot</button></div>
+      <div class="go"><button type="button" class="main" id="fly">Fly</button><button type="button" id="demo">Watch the autopilot</button></div>
     </form>
   </div>
   <section class="controls" id="controls"></section>
@@ -89,7 +89,7 @@
   </div>
 </div>
 
-<div id="result" class="sheet" hidden role="dialog" aria-label="Result">
+<div id="result" class="sheet" hidden role="dialog" aria-label="Result" tabindex="-1">
   <div><h2 id="r-title"></h2><p id="r-text"></p><div id="r-score"></div>
     <div class="row"><button class="main" id="r-again">Fly again</button><button id="r-menu">Menu</button></div></div>
 </div>

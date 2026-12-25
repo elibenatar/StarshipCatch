@@ -1,12 +1,12 @@
 import {
   AdditiveBlending, CubeCamera, DepthTexture, FloatType, GLSL3, HalfFloatType, LinearFilter, LinearMipmapLinearFilter, Mesh, NearestFilter, NoBlending,
   NoToneMapping, OrthographicCamera, PerspectiveCamera, PlaneGeometry, PMREMGenerator, RGBAFormat, Scene, ShaderMaterial, SphereGeometry, BackSide,
-  Texture, TextureLoader, Vector2, Vector3, Vector4, WebGLCubeRenderTarget, WebGLRenderer, WebGLRenderTarget, Matrix4, LinearSRGBColorSpace, PCFShadowMap,
+  Texture, Vector2, Vector3, Vector4, WebGLCubeRenderTarget, WebGLRenderer, WebGLRenderTarget, Matrix4, LinearSRGBColorSpace, PCFShadowMap,
   type IUniform,
 } from 'three';
 import { buildLuts, transmittance, type Luts } from './luts.ts';
 import { GROUND, SKY_COMMON, SKY_MAIN } from './sky.glsl.ts';
-import { altitude, clamp, smoothstep, upAt } from '../sim/world.ts';
+import { altitude, clamp, upAt } from '../sim/world.ts';
 
 export type Quality = 'low' | 'medium' | 'high' | 'ultra';
 export const QUALITY: Record<Quality, { scale: number; msaa: number; air: number; cloud: number; cloudScale: number; shadow: number; plume: number; particles: number }> = {
@@ -98,12 +98,12 @@ uniform vec3 uCamDelta;
 uniform float uBlend;
 uniform vec2 uPx;
 void main() {
-  vec4 c = texture(tRaw, vUv); float d = texture(tRawD, vUv).r;
+  vec4 c = textureLod(tRaw, vUv, 0.0); float d = textureLod(tRawD, vUv, 0.0).r;
   vec4 mn = c, mx = c, mean = vec4(0.0); float dw = 0.0, ds = 0.0;
   for (int y = -1; y <= 1; y++) for (int x = -1; x <= 1; x++) {
-    vec2 o = vUv + vec2(x, y) * uPx; vec4 s = texture(tRaw, o);
+    vec2 o = vUv + vec2(x, y) * uPx; vec4 s = textureLod(tRaw, o, 0.0);
     mn = min(mn, s); mx = max(mx, s); mean += s / 9.0;
-    float a = s.a + 1e-4; ds += texture(tRawD, o).r * a; dw += a;
+    float a = s.a + 1e-4; ds += textureLod(tRawD, o, 0.0).r * a; dw += a;
   }
   d = ds / dw;
   vec3 rd = viewRay(vUv);
@@ -111,7 +111,7 @@ void main() {
   vec2 h = q.xy / q.w * 0.5 + 0.5;
   float ok = q.w > 0.0 && all(greaterThan(h, vec2(0.0))) && all(lessThan(h, vec2(1.0))) ? uBlend : 0.0;
   vec4 e = (mx - mn) * 0.35;
-  vec4 hist = clamp(texture(tHist, h), mn - e, mx + e);
+  vec4 hist = clamp(textureLod(tHist, h, 0.0), mn - e, mx + e);
   oCol = mix(mix(c, mean, 0.5), hist, ok);
   oDist = vec4(d, 0.0, 0.0, 1.0);
 }`;
@@ -126,9 +126,9 @@ uniform int uSteps;
 void main() {
   vec3 rd = viewRay(vUv);
   float muUp = dot(rd, uUp);
-  vec4 mesh = texture(tMesh, vUv);
+  vec4 mesh = textureLod(tMesh, vUv, 0.0);
   float jit = fract(ign(gl_FragCoord.xy) + uFrame * 0.61803399);
-  vec4 cloud = texture(tCloud, vUv); float tc = texture(tCloudD, vUv).r * 1000.0;
+  vec4 cloud = textureLod(tCloud, vUv, 0.0); float tc = textureLod(tCloudD, vUv, 0.0).r * 1000.0;
   float tg = groundHit(muUp);
   vec2 g = surfaceXZ(uCam + rd * max(tg, 0.0));
   vec2 gx = dFdx(g), gy = dFdy(g);
@@ -140,7 +140,7 @@ void main() {
     col = L + T * bg;
   }
   if (mesh.a > 0.002) {
-    float z = texture(tDepth, vUv).r;
+    float z = textureLod(tDepth, vUv, 0.0).r;
     float vz = uNF.x * uNF.y / (uNF.y - z * (uNF.y - uNF.x));
     float tm = vz / max(dot(rd, uFwd), 0.05);
     vec3 T = vec3(1.0), L = vec3(0.0);
@@ -172,7 +172,7 @@ const DOWN = /* glsl */ `
 precision highp float;
 in vec2 vUv; out vec4 oCol;
 uniform sampler2D tSrc; uniform vec2 uPx; uniform float uFirst;
-vec3 s(vec2 o) { vec3 c = texture(tSrc, vUv + o * uPx).rgb; if (uFirst > 0.5) c /= 1.0 + max(c.r, max(c.g, c.b)) * 0.012; return c; }
+vec3 s(vec2 o) { vec3 c = textureLod(tSrc, vUv + o * uPx, 0.0).rgb; if (uFirst > 0.5) c /= 1.0 + max(c.r, max(c.g, c.b)) * 0.012; return c; }
 void main() {
   vec3 a = s(vec2(-1, -1)) + s(vec2(1, -1)) + s(vec2(-1, 1)) + s(vec2(1, 1));
   vec3 b = s(vec2(-2, -2)) + s(vec2(2, -2)) + s(vec2(-2, 2)) + s(vec2(2, 2));
@@ -184,10 +184,10 @@ precision highp float;
 in vec2 vUv; out vec4 oCol;
 uniform sampler2D tSrc; uniform vec2 uPx; uniform float uGain;
 void main() {
-  vec3 c = texture(tSrc, vUv).rgb * 4.0;
+  vec3 c = textureLod(tSrc, vUv, 0.0).rgb * 4.0;
   for (int i = 0; i < 4; i++) {
     vec2 d = vec2(i < 2 ? -1.0 : 1.0, (i & 1) == 0 ? -1.0 : 1.0);
-    c += texture(tSrc, vUv + d * uPx).rgb + texture(tSrc, vUv + vec2(d.x * float(i & 1), d.y * float(1 - (i & 1))) * uPx).rgb * 2.0;
+    c += textureLod(tSrc, vUv + d * uPx, 0.0).rgb + textureLod(tSrc, vUv + vec2(d.x * float(i & 1), d.y * float(1 - (i & 1))) * uPx, 0.0).rgb * 2.0;
   }
   oCol = vec4(c / 16.0 * uGain, 1.0);
 }`;
@@ -217,8 +217,8 @@ vec3 agx(vec3 c) {
 float n1(vec2 p) { return fract(sin(dot(p, vec2(12.9898, 78.233))) * 43758.5453); }
 void main() {
   vec2 uv = vUv;
-  vec3 c = texture(tHdr, uv).rgb;
-  c = mix(c, texture(tBloom, uv).rgb, 0.055);
+  vec3 c = textureLod(tHdr, uv, 0.0).rgb;
+  c = mix(c, textureLod(tBloom, uv, 0.0).rgb, 0.055);
   // lens response to the sun: soft veil and a few faint ghosts
   if (uSunScr.z > 0.0) {
     vec2 d = (uv - uSunScr.xy) * vec2(uAspect, 1.0);
@@ -331,11 +331,14 @@ export class Pipeline {
   }
 
   async loadTerrain(base: string, onProgress: (f: number) => void) {
-    const loader = new TextureLoader();
     const names: [string, string][] = [['tL0', 'l0'], ['tL1', 'l1'], ['tL2', 'l2'], ['tM0', 'l0_mask'], ['tM1', 'l1_mask'], ['tM2', 'l2_mask']];
     let done = 0;
     await Promise.all(names.map(async ([k, n]) => {
-      const t = await loader.loadAsync(`${base}terrain/${n}.jpg`);
+      const r = await fetch(`${base}terrain/${n}.jpg`);
+      if (!r.ok) throw new Error(`Terrain ${n}: ${r.status}`);
+      // decoded off the main thread, first row north, matching the shader's z-south coordinate
+      const t = new Texture(await createImageBitmap(await r.blob(), { premultiplyAlpha: 'none', colorSpaceConversion: 'none' }) as unknown as HTMLImageElement);
+      t.flipY = false; t.needsUpdate = true;
       t.anisotropy = 16; t.generateMipmaps = true; t.minFilter = LinearMipmapLinearFilter;
       this.u[k].value = t;
       this.renderer.initTexture(t);
@@ -405,7 +408,6 @@ export class Pipeline {
     u.uFrame.value = this.frame % 64;
     const mu = u.uUp.value.dot(this.sun);
     u.uSunE.value.set(1, 0.975, 0.94).multiplyScalar(this.sunIntensity);
-    u.uNight.value = smoothstep(0.06, -0.1, mu);
     this.fxu.uNF.value.set(camera.near, camera.far);
 
     // reflections: refresh about once a second, or at once after a cut

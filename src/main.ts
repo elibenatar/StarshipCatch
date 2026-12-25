@@ -84,12 +84,16 @@ class Game {
       if (el instanceof RadioNodeList) el.value = String(v); else if (el instanceof HTMLInputElement) el.checked = Boolean(v);
     }
     form.addEventListener('change', (e) => apply((e.target as HTMLInputElement).name as keyof Setup));
-    form.addEventListener('submit', (e) => { e.preventDefault(); this.begin(false); });
+    // plain clicks: a sandboxed frame may refuse form submission
+    form.addEventListener('submit', (e) => e.preventDefault());
+    $('fly').addEventListener('click', () => this.begin(false));
+    form.addEventListener('keydown', (e) => { if (e.key === 'Enter' && e.target instanceof HTMLInputElement) { e.preventDefault(); this.begin(false); } });
     $('demo').addEventListener('click', () => this.begin(true));
     $('resume').addEventListener('click', () => this.action({ type: 'pause' }));
     $('again').addEventListener('click', () => this.begin(this.ap !== null, true));
     $('r-again').addEventListener('click', () => this.begin(this.ap !== null));
     for (const id of ['quit', 'r-menu']) $(id).addEventListener('click', () => this.toMenu());
+    $('result').addEventListener('keydown', (e) => { if (e.key === 'Enter' && e.target === $('result')) this.begin(this.ap !== null); });
     $('full').addEventListener('click', () => void this.fullscreen());
     const vol = $<HTMLInputElement>('volume');
     this.sound.volume = store.get('volume', 0.7); vol.value = String(this.sound.volume);
@@ -195,7 +199,7 @@ class Game {
     this.view.update(s, simDt, this.cams.pos, this.cams.fwd);
     this.pipe.sunVisible += ((this.view.sunClear(s, this.cams.pos) ? 1 : 0) - this.pipe.sunVisible) * Math.min(1, dt * 14);
     this.pipe.render(this.cams.pos, this.view.origin, this.view.time);
-    if (this.state !== 'menu') this.hud.update(s, dt, this.cams.viewAz, this.pipe.camera, this.cams.pos, this.warp, this.ap !== null);
+    if (this.state === 'fly' || this.state === 'pause') this.hud.update(s, dt, this.cams.viewAz, this.pipe.camera, this.cams.pos, this.warp, this.ap !== null);
     else $('hud').classList.add('off');
     this.sound.update(this.state === 'menu' ? null : s, this.cams.pos.distanceTo(s.pos), this.cams.name === 'Onboard', this.state === 'pause');
     this.adapt(real);
@@ -240,7 +244,8 @@ class Game {
       $('r-text').textContent = `${s.outcome === 'splashdown' ? 'Down in one piece, but in the Gulf rather than the arms' : s.crashReason}.${c}`;
     }
     this.show('result');
-    $('r-again').focus();
+    // focus the panel, not a button: a player still pressing Space should not restart by accident
+    $('result').focus();
   }
 }
 

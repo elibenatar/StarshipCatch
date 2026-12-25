@@ -13,6 +13,8 @@ interface Patch {
   uniforms?: Record<string, IUniform>;
   /** Declarations for the fragment shader. */
   head?: string;
+  /** Extra vertex declarations and code. */
+  vert?: [string, string];
   /** Runs once, before colour: may set colMul, roughAdd, metalMul, glow and bend (object-space normal tilt). */
   body: string;
 }
@@ -23,8 +25,8 @@ export function surface(base: ConstructorParameters<typeof MeshStandardMaterial>
   m.onBeforeCompile = (s) => {
     Object.assign(s.uniforms, p.uniforms);
     s.vertexShader = s.vertexShader
-      .replace('#include <common>', '#include <common>\nvarying vec3 vOP; varying vec3 vON;')
-      .replace('#include <begin_vertex>', '#include <begin_vertex>\n#ifdef USE_INSTANCING\n vOP = (instanceMatrix * vec4(position, 1.0)).xyz;\n#else\n vOP = position;\n#endif\n vON = normal;');
+      .replace('#include <common>', `#include <common>\nvarying vec3 vOP; varying vec3 vON;\n${p.vert?.[0] ?? ''}`)
+      .replace('#include <begin_vertex>', '#include <begin_vertex>\n#ifdef USE_INSTANCING\n vOP = (instanceMatrix * vec4(position, 1.0)).xyz;\n#else\n vOP = position;\n#endif\n vON = normal;\n' + (p.vert?.[1] ?? ''));
     s.fragmentShader = s.fragmentShader
       .replace('#include <common>', `#include <common>\nvarying vec3 vOP; varying vec3 vON;\nuniform mat3 normalMatrix;\n${NOISE}\n${p.head ?? ''}`)
       .replace('#include <color_fragment>', `#include <color_fragment>
@@ -68,7 +70,7 @@ const STEEL = /* glsl */ `
 `;
 
 export function boosterSteel() {
-  return surface({ color: new Color(0.66, 0.655, 0.645), metalness: 1, roughness: 0.31 }, {
+  return surface({ color: new Color(0.66, 0.655, 0.645), metalness: 1, roughness: 0.25 }, {
     uniforms: { uScorch: surf.uScorch, uHeatV: surf.uHeatV },
     head: 'uniform float uScorch, uHeatV;',
     body: STEEL + /* glsl */ `
@@ -108,7 +110,7 @@ void tiles(vec2 uv, float px, inout vec3 colMul, inout float roughAdd, inout flo
 
 /** Ship hull: tiles on the windward (+z) side, steel to leeward. */
 export function shipHull() {
-  return surface({ color: new Color(0.68, 0.675, 0.665), metalness: 1, roughness: 0.29 }, {
+  return surface({ color: new Color(0.68, 0.675, 0.665), metalness: 1, roughness: 0.24 }, {
     uniforms: { uHeatV: surf.uHeatV },
     head: 'uniform float uHeatV;\n' + HEX,
     body: STEEL + /* glsl */ `
@@ -143,14 +145,16 @@ export function finMat() {
 }
 
 /** Raptor bells: dark regeneratively cooled steel that glows inside while lit. */
-export function bellMat(glow: IUniform<number>) {
+export function bellMat() {
   return surface({ color: new Color(0.44, 0.41, 0.40), metalness: 1, roughness: 0.36, side: DoubleSide }, {
-    uniforms: { uGlow: glow },
-    head: 'uniform float uGlow;',
+    // each instance carries its own thrust level, so only burning engines glow
+    vert: ['attribute float aLit; varying float vLit; varying float vBell;', 'vLit = aLit; vBell = position.y;'],
+    head: 'varying float vLit; varying float vBell;',
     body: /* glsl */ `
       float n = sn3(P * 6.0); colMul *= 0.75 + 0.4 * n; roughAdd += (n - 0.5) * 0.2;
       colMul *= mix(vec3(1.0), vec3(0.75, 0.68, 0.85), smoothstep(-0.4, -1.2, P.y));
-      if (!gl_FrontFacing) glow += vec3(1.0, 0.55, 0.32) * uGlow * 26.0;`,
+      if (!gl_FrontFacing) { colMul *= 0.35; roughAdd += 0.25; glow += mix(vec3(1.0, 0.42, 0.2), vec3(1.0, 0.78, 0.66), vLit) * vLit * 24.0; }
+      else glow += vec3(1.0, 0.25, 0.06) * vLit * 0.5 * smoothstep(-0.2, -1.6, vBell);`,
   });
 }
 
