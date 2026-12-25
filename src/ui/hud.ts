@@ -5,6 +5,7 @@ import { TOWER } from '../sim/tower.ts';
 import { powerOf, type EngineDef } from '../sim/specs.ts';
 import { MODE_KEYS } from '../input.ts';
 import { drawNavball, fit } from './navball.ts';
+import { Assist } from './assist.ts';
 
 const $ = <T extends HTMLElement = HTMLElement>(id: string) => document.getElementById(id) as T;
 const GOOD = '#8fe3b0', WARN = '#ffb547', BAD = '#ff7a66';
@@ -26,9 +27,13 @@ function compass(x: number, z: number) {
 export class Hud {
   visible = true;
   guidance = true;
+  /** Light boxes and burn counter, on top of the plain display. */
+  assist = true;
+  private readonly helper = new Assist();
   private ownDots: SVGElement[] = [];
   /** Wired by the game: clicking the autopilot label. */
   onAuto = () => {};
+  onAssist = () => {};
   private calloutT = 0;
   private slow = 0;
   private modes: [HTMLElement, string][] = [];
@@ -65,9 +70,9 @@ export class Hud {
       el.addEventListener('click', () => { s.setGroup(i + 1); el.blur(); });
       g.append(el);
     });
-    $('sas').onclick = () => s.toggleSas(); $('rcs').onclick = () => { s.rcs = !s.rcs; }; $('auto').onclick = () => this.onAuto();
+    $('sas').onclick = () => s.toggleSas(); $('rcs').onclick = () => { s.rcs = !s.rcs; }; $('auto').onclick = () => this.onAuto(); $('assist').onclick = () => this.onAssist();
     this.trail.length = 0; $('callout').textContent = ''; $('hint').textContent = '';
-    this.slow = 0;
+    this.slow = 0; this.helper.reset();
   }
 
   callout(text: string) { const c = $('callout'); c.textContent = text; c.classList.add('on'); this.calloutT = 4; }
@@ -95,7 +100,8 @@ export class Hud {
     const T = Math.abs(s.met), hh = Math.floor(T / 3600), mm = Math.floor(T / 60) % 60, ss = Math.floor(T) % 60, p2 = (n: number) => String(n).padStart(2, '0');
     set('clock', `T+${p2(hh)}:${p2(mm)}:${p2(ss)}`);
     set('warp', warp > 1 ? `${warp}× time` : '');
-    $('auto').classList.toggle('on', pilot !== null);
+    $('auto').classList.toggle('on', pilot !== null); $('assist').classList.toggle('on', this.assist);
+    this.helper.counter(s, dt, this.assist);
 
     // throttle
     const pw = s.ignited ? powerOf(s.input.throttle, s.spec.minThrottle) : 0;
@@ -198,7 +204,9 @@ export class Hud {
 
   private markers(s: Sim, cam: PerspectiveCamera, camPos: Vector3, close: boolean) {
     const [x, w, h] = fit($<HTMLCanvasElement>('world'));
-    if (!this.guidance || s.finished) return;
+    if (s.finished) return;
+    if (this.assist) this.helper.draw(s, x, w, h, cam, camPos);
+    if (!this.guidance) return;
     const v = new Vector3();
     const put = (px: number, py: number, pz: number) => {
       // follow the curve of the Earth for distant ground points
@@ -227,7 +235,7 @@ export class Hud {
     if (b) {
       if (!s.separated) return 'Hot staging. You have control at separation';
       const dv = s.node.length();
-      if (s.vs > 0 || s.alt > 45e3) {
+      if (s.alt > 45e3 || (s.vs > 0 && s.alt > 20e3)) {
         if (dv > 25) {
           const off = Math.acos(clamp(nose.dot(s.node) / dv, -1, 1)) / DEG;
           if (off > 25) return s.mode === 'node' ? 'Flipping to the boostback heading' : 'Flip around: press 7 to hold the blue boostback marker, or fly it with S';

@@ -7,6 +7,8 @@ A 3D flight simulator that runs in the browser. Fly Super Heavy or Starship back
 
 The menu sets how much propellant you start with: Realistic leaves only a small reserve after a clean flight, Extra and Generous leave more time to hover. A tighter tank scores higher.
 
+HUD Assist, on by default, draws light boxes to fly through, marks where to light the engines or flip, outlines the catch position and adds a burn counter. It is separate from the coaching text and target markers, and either can be switched off in the menu.
+
 ## Run it
 
 ```bash
@@ -31,6 +33,7 @@ Graphics go from Low to Extreme. Extreme adds a clear winter landscape with wet 
 | 4 5 6 7 8 | SAS: hold, retrograde, upright, boostback or bellyflop, prograde |
 | T, G | SAS on or off, RCS on or off |
 | ` | Autopilot on or off, at any point in the flight. Any flight key also takes control back |
+| B | HUD Assist on or off |
 | , . | Time warp |
 | V, C, drag, scroll | Camera (chase, onboard, ship or flap, tower, ground, drone), recentre, orbit, zoom |
 | Esc, Backspace, H | Pause, restart, hide the display |
@@ -40,7 +43,7 @@ In bellyflop mode, W and S change angle of attack, A and D bank or turn, Q and E
 
 ## How it works
 
-- `src/sim` is the flight model, with no rendering code: a six-degree-of-freedom rigid body over a round, rotating Earth, the 1976 standard atmosphere, Mach-dependent drag, individual engines, wind, SAS, and contact with the tower arms. `autopilot.ts` flies through the same inputs a player has.
+- `src/sim` is the flight model, with no rendering code: a six-degree-of-freedom rigid body over a round, rotating Earth, the 1976 standard atmosphere, Mach-dependent drag, individual engines, wind, SAS, and contact with the tower arms. `autopilot.ts` flies through the same inputs a player has, and `guide.ts` works out the path and burn counter for HUD Assist.
 - `src/render` traces the sky, sea, land and clouds in shaders and draws the vehicles, tower and exhaust on top.
 - `tools/build_terrain.py` rebuilds the terrain textures from public satellite data.
 

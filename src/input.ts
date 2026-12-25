@@ -2,7 +2,7 @@ import type { SasMode, Sim } from './sim/sim.ts';
 import { clamp } from './sim/world.ts';
 
 export type Action =
-  | { type: 'pause' } | { type: 'restart' } | { type: 'camera' } | { type: 'recentre' } | { type: 'hud' } | { type: 'autopilot' } | { type: 'warp'; d: number };
+  | { type: 'pause' } | { type: 'restart' } | { type: 'camera' } | { type: 'recentre' } | { type: 'hud' } | { type: 'autopilot' } | { type: 'assist' } | { type: 'warp'; d: number };
 
 const AXES: Record<string, ['pitch' | 'yaw' | 'roll', number]> = {
   KeyW: ['pitch', 1], KeyS: ['pitch', -1], KeyD: ['yaw', 1], KeyA: ['yaw', -1], KeyE: ['roll', 1], KeyQ: ['roll', -1],
@@ -30,7 +30,7 @@ export class Input {
     const s = this.sim();
     const c = e.code;
     const tick = c === 'Backquote' || e.key === '`';
-    if (tick || c in AXES || /^(Digit[1-8]|Space|Backspace|ShiftLeft|ShiftRight|ControlLeft|Comma|Period|Key[RFZXTGVCPH]|Escape)$/.test(c)) e.preventDefault();
+    if (tick || c in AXES || /^(Digit[1-8]|Space|Backspace|ShiftLeft|ShiftRight|ControlLeft|Comma|Period|Key[RFZXTGVCPHB]|Escape)$/.test(c)) e.preventDefault();
     this.down.add(c);
     if (e.repeat) return;
     if (tick && c !== 'Backquote') return this.act({ type: 'autopilot' }); // some layouts move the key
@@ -40,6 +40,7 @@ export class Input {
       case 'Backquote': return this.act({ type: 'autopilot' });
       case 'KeyV': return this.act({ type: 'camera' });
       case 'KeyC': return this.act({ type: 'recentre' });
+      case 'KeyB': return this.act({ type: 'assist' });
       case 'KeyH': return this.act({ type: 'hud' });
       case 'Comma': return this.act({ type: 'warp', d: -1 });
       case 'Period': return this.act({ type: 'warp', d: 1 });

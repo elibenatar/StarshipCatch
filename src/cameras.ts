@@ -1,5 +1,6 @@
 import { Matrix4, Vector3, type PerspectiveCamera } from 'three';
 import type { Sim } from './sim/sim.ts';
+import { TOWER } from './sim/tower.ts';
 import { DUNE_CAM, duneHeight } from './render/dunes.ts';
 import { clamp, DEG, lerp, smoothstep, upAt } from './sim/world.ts';
 
@@ -38,6 +39,8 @@ export class Cameras {
   private kind: 'booster' | 'ship' = 'booster';
   /** Set for Extreme, where the ground camera stands among real dunes. */
   dunes = false;
+  /** With HUD Assist on, the chase camera looks along the path. */
+  assist = false;
   get hull() { return this.name === 'Flap' || this.name === 'Ship' || this.name === 'Onboard'; }
   get name(): CameraName { return VIEWS[this.kind][this.index]; }
   next(s: Sim) {
@@ -52,9 +55,18 @@ export class Cameras {
 
   /** Heading and elevation the chase camera settles to in each phase of flight. */
   private auto(s: Sim): [number, number] {
+    const [az, el] = this.plain(s), booster = s.spec.kind === 'booster';
+    if (!this.assist || s.vs > 0 && s.alt > 20e3 || s.outcome !== 'flying') return [az, el];
+    // look down the path in the fall, then ease out to see the arms over the top of the vehicle
+    const h = s.pointAt(s.spec.catchY).y - TOWER.railY, fall = clamp(Math.asin(clamp(-s.vs / Math.max(s.speed, 1), 0, 1)) + 9 * DEG, 14 * DEG, 81 * DEG);
+    const k = smoothstep(90, 650, h) * smoothstep(12, 60, s.speed), into = booster ? smoothstep(60e3, 40e3, s.alt) : 1;
+    const heading = !booster && s.alt > 24e3 ? az - 26 * DEG : az;
+    return [heading, lerp(el, lerp(38 * DEG, fall, k), into)];
+  }
+  private plain(s: Sim): [number, number] {
     if (s.spec.kind === 'booster') {
       // side-on for staging and boostback, then from the sea looking in at the tower
-      const k = s.vs < 0 ? smoothstep(60e3, 30e3, s.alt) : 0;
+      const k = s.vs < 0 || s.alt < 20e3 ? smoothstep(60e3, 30e3, s.alt) : 0;
       return [lerp(8, -90, k) * DEG, lerp(9, s.alt < 1500 ? lerp(5, 16, clamp(s.alt / 1500, 0, 1)) : 16, k) * DEG];
     }
     if (s.alt > 24e3) return [Math.atan2(s.vel.x, -s.vel.z) + 38 * DEG, 13 * DEG];

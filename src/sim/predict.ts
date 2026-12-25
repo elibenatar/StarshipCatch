@@ -13,8 +13,8 @@ export interface Prediction {
   aimX: number; aimZ: number;
   /** Altitude at which to light the landing burn, and seconds until then. */
   burnAlt: number; burnIn: number;
-  /** Trajectory samples: distance east, altitude, z. */
-  path: { x: number; y: number; z: number }[];
+  /** Trajectory samples: position in the tower frame, altitude, speed and time from now. */
+  path: { p: Vector3; h: number; v: number; t: number }[];
 }
 
 /** How far the flip and landing burn carry the ship towards its nose, m. */
@@ -71,13 +71,12 @@ export function predict(s: Sim): Prediction {
     t += dt;
     h = altitude(p);
     if (t >= next) {
-      const g = groundXZ(p);
-      path.push({ x: g.x, y: h, z: g.z });
+      path.push({ p: p.clone(), h, v: v.length(), t });
       next = t + (V0 > 1500 ? 4 : 2);
     }
   }
   const g = groundXZ(p);
-  path.push({ x: g.x, y: h, z: g.z });
+  path.push({ p: p.clone(), h, v: v.length(), t });
   // Aim off to the seaward side. For the booster the aim point walks in to the arms on the way
   // down; the ship's stays offshore, because the flip throws it towards its nose.
   const out = ship ? SHIP_LEAD : Math.min(300, Math.max(0, (s.alt - 1200) * 0.025));

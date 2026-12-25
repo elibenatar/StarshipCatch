@@ -3,6 +3,41 @@ import { clamp, DEG, groundXZ } from './world.ts';
 import { TOWER } from './tower.ts';
 import type { Sim } from './sim.ts';
 
+/** Vertical speed to hold at height d above the waiting point: brake hard, arrive slowly. */
+export function approachSpeed(s: Sim, d: number): number {
+  const ship = s.spec.kind === 'ship', g = 9.8, m = s.mass, T = s.spec.thrustSL;
+  const many = (0.78 * (ship ? 3 : 13) * T) / m - g, few = Math.max((0.8 * (ship ? 2 : 3) * T) / m - g, 2);
+  const slow = Math.sqrt(2 * few * (ship ? 0.36 : 0.5) * Math.max(d, 0) + 1.2);
+  const fast = d > 90 ? Math.sqrt(slow * slow + 2 * many * 0.8 * (d - 90)) : slow;
+  return d < 0 ? clamp(-d * 0.5, 0, 4) : -Math.min(fast, 30 + d);
+}
+/** Vertical speed for the last few metres onto the rails, pins h above them. */
+export const settleSpeed = (h: number) => -clamp(1.2 + (h - 1) * 0.2, 1.2, 4.5);
+/** Height above the rails to wait at until centred. */
+export const waitHeight = (s: Sim) => 14 + s.wind.speed * 0.9;
+
+/** Thrust that brings the vertical speed to the target, N. */
+export function thrustFor(s: Sim, target: number): number {
+  return (s.mass * (9.8 + clamp((target - s.vs) * 1.6, -7, 80))) / Math.max(Math.cos(s.tilt), 0.6);
+}
+/** Leaning only steers while the engines push: the ship keeps some thrust on until its drift is gone. */
+export const driftHold = (s: Sim) => s.spec.kind === 'ship' && Math.hypot(s.vel.x, s.vel.z) > 7 && s.vs < -12;
+/** Engine group that suits a wanted thrust, starting from the one selected. */
+export function groupFor(s: Sim, need: number): number {
+  const T = s.spec.thrustSL, n = need / T;
+  if (s.spec.kind === 'booster') {
+    const g = Math.min(s.group, 2);
+    if (g === 2 && n < 3 * 0.8 && -s.vs < 75) return 1;
+    if (g === 1 && n > 3 * 1.05 && s.vs < -45) return 2;
+    return g;
+  }
+  if (s.group === 3 && n < 1.75) return 2;
+  if (s.group === 2 && n < 0.82) return 1;
+  if (s.group === 1 && n > 1.12) return 2;
+  if (s.group === 2 && n > 2.2) return 3;
+  return s.group;
+}
+
 /**
  * Flies a scenario using only what a player has: stick, throttle, engine groups and SAS modes.
  * It can start from any point in a flight, so the player can hand over and take back at will.
@@ -106,7 +141,7 @@ export class Autopilot {
       }
       case 'landing':
         if (!s.ignited) s.ignite();
-        this.land(3, 13);
+        this.land();
         break;
     }
     if (this.phase !== 'landing') this.trimRoll();
@@ -154,11 +189,11 @@ export class Autopilot {
       const vh = Math.max(Math.hypot(s.vel.x, s.vel.z), 1);
       this.lean(-s.vel.x / vh, -s.vel.z / vh);
       if (s.tilt < 30 * DEG || s.t - this.latched > 7) this.go('landing');
-    } else { if (!s.ignited) s.ignite(); this.land(1, 3); }
+    } else { if (!s.ignited) s.ignite(); this.land(); }
   }
 
   /** Powered descent onto the arms. */
-  private land(few: number, many: number) {
+  private land() {
     const s = this.s, I = s.input;
     if (s.mode !== 'up') s.setMode('up');
     const dt = Math.min(s.t - this.lastT, 0.05); this.lastT = s.t;
@@ -167,34 +202,18 @@ export class Autopilot {
     const ex = TOWER.catchX - c.x, ez = -c.z;
     const off = Math.hypot(ex, ez);
     const g = 9.8, m = s.mass, Tmax = s.spec.thrustSL;
-    const many_a = (0.78 * many * Tmax) / m - g, few_a = Math.max((0.8 * Math.max(few, s.spec.kind === 'ship' ? 2 : 3) * Tmax) / m - g, 2);
     // brake hard to a slow approach speed, hold above the arms until centred, then settle
     const vh = Math.hypot(s.vel.x, s.vel.z);
     // take the time to centre properly while there is propellant to hover on
     const hover = (s.prop * 3200) / (m * g), fussy = hover > 35;
     if (!this.committed && off < (fussy ? 2.4 : 3.2) && vh < (fussy ? 1.3 : 2.2)) this.committed = true;
     else if (this.committed && (off > 6 || h < -1.5)) this.committed = false; // go round again
-    const hold = this.committed ? 0 : 14 + s.wind.speed * 0.9;
+    const hold = this.committed ? 0 : waitHeight(s);
     const d = h - hold;
-    const slow = Math.sqrt(2 * few_a * (s.spec.kind === 'ship' ? 0.36 : 0.5) * Math.max(d, 0) + 1.2);
-    const fast = d > 90 ? Math.sqrt(slow * slow + 2 * many_a * 0.8 * (d - 90)) : slow;
-    const vref = d < 0 ? clamp(-d * 0.5, 0, 4) : -Math.min(fast, hold ? 30 + d : 1e9);
-    const target = this.committed ? -clamp(1.2 + (h - 1) * 0.2, 1.2, 4.5) : vref;
-    let need = m * (g + clamp((target - s.vs) * 1.6, -7, 80)) / Math.max(Math.cos(s.tilt), 0.6);
-    // leaning only steers while the engines push: keep some thrust on until the drift is gone
-    if (s.spec.kind === 'ship' && vh > 7 && s.vs < -12) need = Math.max(need, m * g * 1.6);
-    if (s.spec.kind === 'booster') {
-      const three = 3 * Tmax;
-      if (s.group === 3) s.setGroup(2);
-      if (s.group === 2 && need < three * 0.8 && -s.vs < 75) s.setGroup(1);
-      else if (s.group === 1 && need > three * 1.05 && s.vs < -45) s.setGroup(2);
-    } else {
-      const n = need / Tmax;
-      if (s.group === 3 && n < 1.75) s.setGroup(2);
-      else if (s.group === 2 && n < 0.82) s.setGroup(1);
-      else if (s.group === 1 && n > 1.12) s.setGroup(2);
-      else if (s.group === 2 && n > 2.2) s.setGroup(3);
-    }
+    let need = thrustFor(s, this.committed ? settleSpeed(h) : approachSpeed(s, d));
+    if (driftHold(s)) need = Math.max(need, m * g * 1.6);
+    const grp = groupFor(s, need);
+    if (grp !== s.group) s.setGroup(grp);
     const n = s.spec.groups[s.group - 1].length;
     I.throttle = clamp((need / (n * Tmax) - s.spec.minThrottle) / (1 - s.spec.minThrottle), 0, 1);
 
