@@ -135,6 +135,7 @@ export class View {
     const post = this.pipe.post!, booster = s.spec.kind === 'booster', air = clamp(s.air.rho / 1.2, 0, 1);
     const nearTower = Math.hypot(s.pos.x, s.pos.z) < 500 && s.pos.y < 700, together = booster && s.other.pos.distanceTo(s.pos) < 260;
     this.shadowBox(nearTower || together ? 135 : 47);
+    lit.uPxK.value = Math.min(1, this.pipe.mip.value / 0.8);
     lit.uShSpan.value = this.box * 2; lit.uShFrame.value = (lit.uShFrame.value + 1) % 64;
     // a bare sun casts hard shadows; haze around it widens the light as the air thickens
     lit.uShSoft.value = 1 + 1.5 * air;

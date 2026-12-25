@@ -28,7 +28,7 @@ function savedSetup(): Partial<Setup> {
 const CONTROLS: [string, string[]][] = [
   ['Pitch and yaw', ['W', 'A', 'S', 'D']], ['Roll', ['Q', 'E']], ['Throttle up, down', ['R', 'F']], ['Full throttle, cut engines', ['Z', 'X']],
   ['Engine groups', ['1', '2', '3']], ['SAS modes', ['4', '…', '8']], ['SAS, RCS on or off', ['T', 'G']],
-  ['Autopilot on or off', ['`']], ['HUD Assist on or off', ['B']], ['Time warp', [',', '.']], ['Change camera, recentre', ['V', 'C']], ['Orbit and zoom', ['Drag', 'Scroll']], ['Pause, restart', ['Esc', 'Backspace']], ['Hide display', ['H']],
+  ['Autopilot on or off', ['`']], ['HUD Assist on or off', ['B']], ['Time warp', [',', '.']], ['Change camera, recentre', ['V', 'C']], ['Orbit and zoom', ['Drag', 'Scroll']], ['Pause, restart', ['Esc', 'Backspace']], ['Hide display', ['H']], ['Performance readout', ['F2']],
 ];
 
 function controlsInto(el: HTMLElement) {
@@ -72,6 +72,7 @@ class Game {
     this.setup = { scenario: 'booster', tod: 'dawn', wind: 'calm', fuel: 'extra', quality: 'high', guidance: true, assist: true, ...savedSetup() };
     this.sim = Sim.parked(this.setup.scenario);
     this.wireMenu();
+    addEventListener('keydown', (e) => { if (e.code === 'F2') { e.preventDefault(); const r = $('perf'); r.hidden = !r.hidden; } });
     this.toMenu();
   }
 
@@ -228,6 +229,7 @@ class Game {
     else $('hud').classList.add('off');
     this.sound.update(this.state === 'menu' ? null : s, this.cams.pos.distanceTo(s.pos), this.cams.name === 'Onboard' || this.cams.name === 'Flap', this.state === 'pause');
     this.adapt(real);
+    this.readout(real);
   }
 
   private advance(t: number) {
@@ -235,8 +237,20 @@ class Game {
     for (let i = 0; i < n; i++) { if (this.ap && i > 0) this.ap.update(); this.sim.step(h); }
   }
 
+  private perf = { t: 0, n: 0, gpu: 0, g: 0 };
+  /** F2: frame rate, the card's own time per frame, and the size being drawn. */
+  private readout(real: number) {
+    const e = $('perf'), p = this.perf, g = this.pipe.gpuMs; if (e.hidden) return;
+    p.t += real; p.n++; if (g !== null) { p.gpu += g; p.g++; }
+    if (p.t < 0.5) return;
+    const s = this.pipe.sizes;
+    e.textContent = `${Math.round(p.n / p.t)} fps · ${p.g ? `GPU ${(p.gpu / p.g).toFixed(1)} ms` : 'GPU time not available'} · drawn ${s.w} × ${s.h} · shown ${s.cw} × ${s.ch}`;
+    this.perf = { t: 0, n: 0, gpu: 0, g: 0 };
+  }
+
   /** Trade resolution for frame rate so flying stays smooth. */
   private adapt(real: number) {
+    if (this.pipe.ultra) { this.pipe.dynScale = this.pipe.pace.update(real, this.pipe.gpuMs); return; }
     if (real <= 0 || real > 0.2) return;
     this.ema += (real * 1000 - this.ema) * 0.05;
     const p = this.pipe;

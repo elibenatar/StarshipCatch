@@ -8,6 +8,7 @@ import { buildLuts, transmittance, type Luts } from './luts.ts';
 import { GROUND, SKY_COMMON, SKY_MAIN } from './sky.glsl.ts';
 import { STEAM_GLSL, STEAM_MIN, STEAM_SIZE } from './steam.ts';
 import { UltraPost } from './ultra/post.ts';
+import { GpuClock, Pace } from './ultra/pace.ts';
 import { altitude, clamp, upAt } from '../sim/world.ts';
 
 /**
@@ -18,8 +19,8 @@ export type Quality = 'high' | 'extreme' | 'max';
 export const QUALITY: Record<Quality, { scale: number; msaa: number; air: number; cloud: number; cloudScale: number; shadow: number; plume: number; particles: number }> = {
   high: { scale: 1, msaa: 4, air: 18, cloud: 40, cloudScale: 0.5, shadow: 4096, plume: 44, particles: 2600 },
   extreme: { scale: 1.25, msaa: 4, air: 32, cloud: 96, cloudScale: 0.6, shadow: 6144, plume: 90, particles: 4000 },
-  // native resolution: temporal anti-aliasing does the supersampling here
-  max: { scale: 1, msaa: 4, air: 36, cloud: 110, cloudScale: 0.7, shadow: 6144, plume: 80, particles: 4000 },
+  // drawn at four fifths of the screen's size, more or less as the card allows, and rebuilt at full size over several frames
+  max: { scale: 0.8, msaa: 4, air: 24, cloud: 60, cloudScale: 0.75, shadow: 6144, plume: 64, particles: 4000 },
 };
 
 const TRI_VERT = /* glsl */ `
@@ -234,6 +235,9 @@ out vec4 oCol;
 uniform sampler2D tMesh, tDepth, tCloud, tCloudD;
 uniform vec2 uNF;
 uniform int uSteps;
+#ifdef ULTRA
+uniform float uMip;
+#endif
 void main() {
   vec3 rd = viewRay(vUv);
   float muUp = dot(rd, uUp);
@@ -248,7 +252,7 @@ void main() {
   vec2 g = surfaceXZ(uCam + rd * max(tg, 0.0));
   vec2 gx = dFdx(g), gy = dFdy(g);
 #ifdef ULTRA
-  gx *= 0.62; gy *= 0.62; // the jitter resolves finer mip levels
+  groundMip = uMip; gx *= uMip; gy *= uMip; // resolve for the screen, not for the smaller size this is drawn at
 #endif
   vec3 col = vec3(0.0);
   if (mesh.a < 0.998) {
@@ -459,6 +463,8 @@ export class Pipeline {
   private readonly prevVP = new Matrix4();
   private frame = 0;
   private reset = true;
+  /** The view itself jumped, as against the buffers being replaced. */
+  private jumped = true;
 
   constructor(canvas: HTMLCanvasElement, quality: Quality) {
     this.renderer = new WebGLRenderer({ canvas, antialias: false, powerPreference: 'high-performance', stencil: false, depth: false });
@@ -494,7 +500,7 @@ export class Pipeline {
       steam: mk(STEAM_FRAG, { ...this.u, tDepth: { value: null }, uNF: this.fxu.uNF }),
       over: mk(STEAM_OVER, { ...this.u, tDepth: { value: null }, tSt: { value: null }, tStD: { value: null }, uStPx: { value: new Vector2() }, uNF: this.fxu.uNF }),
       resolve: mk(CLOUD_RESOLVE, { ...this.u, tRaw: { value: null }, tRawD: { value: null }, tHist: { value: null }, tHistD: { value: null }, uPrevVP: { value: new Matrix4() }, uCamDelta: { value: v() }, uBlend: { value: 0.9 }, uPx: { value: new Vector2() } }),
-      comp: mk(COMPOSITE, { ...this.u, tMesh: { value: null }, tDepth: { value: null }, tCloud: { value: null }, tCloudD: { value: null }, uNF: this.fxu.uNF, uSteps: { value: 18 } }),
+      comp: mk(COMPOSITE, { ...this.u, tMesh: { value: null }, tDepth: { value: null }, tCloud: { value: null }, tCloudD: { value: null }, uNF: this.fxu.uNF, uSteps: { value: 18 }, uMip: this.mip }),
       down: mk(DOWN, { tSrc: { value: null }, uPx: { value: new Vector2() }, uFirst: { value: 0 } }),
       up: mk(UP, { tSrc: { value: null }, uPx: { value: new Vector2() }, uGain: { value: 1 } }),
       final: mk(FINAL, { tHdr: { value: null }, tBloom: { value: null }, uExposure: { value: 0.4 }, uTime: this.u.uTime, uAspect: { value: 1 }, uGlare: { value: 1 }, uGrain: { value: 0.018 }, uHeat: { value: 0 }, uWB: { value: this.whiteBalance }, uSunScr: { value: v() }, uSunTint: { value: v() } }),
@@ -522,6 +528,13 @@ export class Pipeline {
   /** The top level, with its own post chain. */
   get ultra() { return this.quality === 'max'; }
   post: UltraPost | null = null;
+  /** Ultra's own resolution control. */
+  readonly pace = new Pace();
+  private clock: GpuClock | null = null;
+  /** Sizes for the performance readout: drawn, and shown. */
+  get sizes() { const c = this.renderer.domElement; return { w: this.w, h: this.h, cw: c.width, ch: c.height }; }
+  /** Texture detail wanted per drawn pixel, below 1 because several frames share the work. */
+  readonly mip = { value: 0.8 };
   private setDefines() {
     for (const m of [this.mats.cloud, this.mats.comp, this.mats.final, this.mats.steam, this.envMat]) {
       for (const [k, on] of [['EXTREME', this.extreme], ['ULTRA', this.ultra]] as const) {
@@ -567,6 +580,7 @@ export class Pipeline {
   }
 
   setQuality(q: Quality) {
+    this.pace.reset();
     this.quality = q; this.q = QUALITY[q];
     this.setDefines();
     this.bindTiles();
@@ -601,7 +615,7 @@ export class Pipeline {
     for (let i = 0; i < 7 && bw > 8 && bh > 8 && !this.ultra; i++) { bw = Math.max(2, bw >> 1); bh = Math.max(2, bh >> 1); this.bloom.push(new WebGLRenderTarget(bw, bh, o)); }
     this.camera.aspect = w / h;
     this.camera.updateProjectionMatrix();
-    if (this.ultra) this.post!.resize(w, h);
+    if (this.ultra) { const k = Math.min(1, Math.sqrt((3840 * 2160) / (cw * ch))); const oh = Math.round(ch * k); this.post!.resize(w, h, Math.round(cw * k), oh); this.mip.value = 0.8 * Math.min(1, h / oh); }
     this.fxu.tDepth.value = depth;
     this.fxu.uRes.value.set(w, h);
     this.reset = true;
@@ -618,10 +632,17 @@ export class Pipeline {
     const up = upAt(p);
     return transmittance(altitude(p), up.dot(this.sun), out).multiplyScalar(this.sunIntensity);
   }
-  cutHistory() { this.reset = true; }
+  cutHistory() { this.reset = this.jumped = true; }
 
   /** cam: camera position in the tower frame. The scene itself is drawn relative to `origin`. */
   render(cam: Vector3, origin: Vector3, time: number) {
+    this.clock ??= new GpuClock(this.renderer.getContext() as WebGL2RenderingContext);
+    this.clock.begin(); this.draw(cam, origin, time); this.clock.end();
+  }
+  /** GPU time of a recent frame, when known. */
+  get gpuMs() { return this.clock?.last ?? null; }
+
+  private draw(cam: Vector3, origin: Vector3, time: number) {
     this.resize();
     const { renderer: r, camera, u } = this;
     camera.position.copy(cam).sub(origin);
@@ -633,7 +654,7 @@ export class Pipeline {
     const post = this.ultra ? this.post! : null, pe = camera.projectionMatrix.elements, p8 = pe[8], p9 = pe[9];
     if (post) {
       // every pass sees the same sub-pixel shift: rasterised ones through the projection, traced ones through the rays
-      if (this.reset) post.cut();
+      if (this.jumped) post.cut();
       const j = post.nextJitter();
       pe[8] = p8 + j.x; pe[9] = p9 + j.y; camera.projectionMatrixInverse.copy(camera.projectionMatrix).invert();
       u.uFwd.value.addScaledVector(u.uRight.value, j.x * u.uTan.value.x).addScaledVector(u.uUpV.value, j.y * u.uTan.value.y);
@@ -696,6 +717,16 @@ export class Pipeline {
     this.pass(this.mats.comp, this.hdr);
     if (steamy) this.pass(this.mats.over, this.hdr);
 
+    if (post) {
+      // the broad soft volumes sit on layer 1: marched at half size, then blended in under the rest
+      const half = this.fx.children.some((c) => c.visible && c.layers.isEnabled(1)), v = post.vol!;
+      if (half) {
+        this.fxu.uRes.value.set(v.width, v.height); camera.layers.set(1);
+        r.setRenderTarget(v); r.setClearColor(0x000000, 0); r.clear(true, false, false); r.render(this.fx, camera);
+        this.fxu.uRes.value.set(this.w, this.h); camera.layers.set(0);
+        post.layVolumes(this.hdr, this.mesh.depthTexture!);
+      }
+    }
     r.setRenderTarget(this.hdr);
     r.render(this.fx, camera);
 
@@ -734,7 +765,7 @@ export class Pipeline {
     const rot = camera.matrixWorldInverse.clone().setPosition(0, 0, 0);
     this.prevVP.multiplyMatrices(camera.projectionMatrix, rot);
     this.prevCam.copy(cam);
-    this.reset = false;
+    this.reset = this.jumped = false;
     this.frame++;
   }
 

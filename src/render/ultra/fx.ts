@@ -139,6 +139,8 @@ class Carried {
     this.mesh = new Mesh(new BoxGeometry(1, 1, 1), this.m);
     this.mesh.frustumCulled = false; this.mesh.visible = false; this.mesh.renderOrder = order;
   }
+  /** Broad, soft shapes are drawn at half size; small sharp ones at full. */
+  protected soft(on: boolean) { this.mesh.layers.set(on ? 1 : 0); }
   protected place(base: Vector3, q: Quaternion, cam: Vector3, a: [number, number, number], b: [number, number, number]) {
     const u = this.m.uniforms;
     u.uBoxA.value.set(...a); u.uBoxB.value.set(...b);
@@ -168,7 +170,7 @@ export class UltraPlume extends Carried {
     if (!this.mesh.visible) return;
     const vac = Math.min(1, Math.max(0, -Math.log10(Math.max(pressure, 0.01) / 101325) / 4.2)), n = on || 1;
     u.uAfter.value = this.after; u.uVac.value = vac; u.uWrap.value = wrap; u.uPower.value = Math.min(1, sum / n) * (n >= 13 ? 1 : n >= 3 ? 0.8 : 0.62); u.uRc.value = rc; u.uSteps.value = steps; u.uNear.value = gain;
-    u.uExpand.value = Math.min(2.6, (101325 / Math.max(pressure, 9000)) ** 0.4); u.uOn.value = Math.max(3, Math.min(n, 13) - 3 || 3);
+    this.soft(vac > 0.13); u.uExpand.value = Math.min(2.6, (101325 / Math.max(pressure, 9000)) ** 0.4); u.uOn.value = Math.max(3, Math.min(n, 13) - 3 || 3);
     const L = vac > 0.14 ? 130 + 260 * Math.min(1, (vac - 0.14) * 1.6) : 130, open = 0.16 + 0.96 * vac * vac, W = Math.max(rc + 9, vac > 0.14 ? Math.min(rc + L * Math.tan(Math.min(open, 0.95)) * 0.9, 380) : 0, wrap > 0 ? 20 + 22 * wrap : 0), H = wrap > 0.01 ? 45 : 0.5;
     this.place(base, q, cam, [-W, -L, -W], [W, H, W]);
   }
@@ -219,7 +221,7 @@ void main() {
 }`;
 
 export class UltraPlasma extends Carried {
-  constructor(shared: Record<string, IUniform>) { super(PLASMA, shared, { uFlow: { value: new Vector3(0, 0, 1) }, uHot: { value: 0 }, uGain: { value: 1 } }, 1); }
+  constructor(shared: Record<string, IUniform>) { super(PLASMA, shared, { uFlow: { value: new Vector3(0, 0, 1) }, uHot: { value: 0 }, uGain: { value: 1 } }, 1); this.soft(true); }
   update(hot: number, base: Vector3, q: Quaternion, flow: Vector3, cam: Vector3, steps: number, gain = 1) {
     this.mesh.visible = hot > 0.05; if (!this.mesh.visible) return;
     const u = this.m.uniforms; u.uGain.value = gain; u.uHot.value = Math.min(hot, 1.1); u.uFlow.value.copy(flow); u.uSteps.value = steps + 24;
@@ -255,10 +257,10 @@ void main() {
 
 /** Condensation: the shock-collar at transonic speed, and tip vortices in moist low air. */
 export class Vapour extends Carried {
-  constructor(shared: Record<string, IUniform>) { super(VAPOUR, shared, { uCone: { value: 0 }, uTrail: { value: 0 }, uSkyL: { value: new Vector3() } }, 2); }
+  constructor(shared: Record<string, IUniform>) { super(VAPOUR, shared, { uCone: { value: 0 }, uTrail: { value: 0 }, uSkyL: { value: new Vector3() } }, 2); this.soft(true); }
   update(cone: number, trail: number, sky: Vector3, base: Vector3, q: Quaternion, cam: Vector3) {
     this.mesh.visible = cone > 0.01 || trail > 0.01; if (!this.mesh.visible) return;
-    const u = this.m.uniforms; u.uCone.value = cone; u.uTrail.value = trail; u.uSkyL.value.copy(sky); u.uSteps.value = 90;
+    const u = this.m.uniforms; u.uCone.value = cone; u.uTrail.value = trail; u.uSkyL.value.copy(sky); u.uSteps.value = 60;
     this.place(base, q, cam, [-22, 58, -22], [22, trail > 0.01 ? 150 : 78, 22]);
   }
 }

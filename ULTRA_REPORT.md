@@ -1,7 +1,7 @@
 # Ultra graphics tier: report
 
-Ultra is a third option in the menu's Graphics row, above Low Quality and High Quality. It is on the branch
-`claude/vigilant-wozniak-4g558x`; `main` and the public site are unchanged.
+Ultra is a third option in the menu's Graphics row, above Low Quality and High Quality. The table below describes its first
+release; the performance section covers the rework that followed.
 
 ## What was verified, and what was not
 
@@ -26,6 +26,7 @@ Ultra is a third option in the menu's Graphics row, above Low Quality and High Q
 | `src/render/ultra/materials.ts` | Steel, tiles, flaps, grid fins, engine bells; soft sun shadows |
 | `src/render/ultra/fx.ts` | Exhaust, re-entry plasma, condensation |
 | `src/render/ultra/pad.ts` | Soot, standing water and heat on the apron |
+| `src/render/ultra/pace.ts` | Resolution control and GPU timing |
 | `ULTRA_REPORT.md` | This file |
 
 **Modified** (shader changes sit inside `#ifdef ULTRA`; the rest is behind an Ultra check or only adds an export, tag or optional argument)
@@ -70,28 +71,44 @@ The setting is stored as `max`, because an older, lighter level was called `ultr
   wet concrete.
 
 **Picture**
-- Temporal anti-aliasing with separate motion for the ground and each vehicle, Catmull-Rom history and variance clipping.
+- Temporal anti-aliasing and upscaling to the screen's own resolution, with separate motion for the ground and each vehicle, Catmull-Rom history and variance clipping.
 - Bloom only from light far brighter than white: engines, glints and plasma.
 - Edge-aware local exposure, contrast-adaptive sharpening, a film curve that rolls hot colours towards white, dithering.
 - Sun starburst, faint ghosts with colour fringes, and heat shimmer round the exhaust in thick air.
 
 ## Performance
 
-Temporal anti-aliasing lets Ultra draw at native resolution, where High Quality draws at 1.25 times. That pays for
-most of the extra work. Relative times are from a software renderer at 640 x 360, so read them as a rough ratio only.
+The first release looked out of focus, for two reasons, both since fixed:
+- **A bug in the temporal pass.** Each frame's sub-pixel camera shift leaked into the lookup of the previous frame, so
+  the picture was resampled slightly off-centre 60 times a second.
+- **Cost.** Ultra was heavy enough to trigger the automatic resolution drop, down to half, and the result was simply
+  stretched up to the screen.
 
-| | Low Quality | High Quality | Ultra |
+Ultra now draws at about 80% of the screen's size each way and rebuilds the full resolution over several frames. The
+size moves between 52% and 100% with the time the card itself reports, and recovers in seconds. Broad exhaust, plasma and
+vapour are marched at half size, and clouds, haze and ground skip work that cannot be seen.
+
+| Fine detail (higher is sharper), engine close-up | Before | After |
+| --- | --- | --- |
+| Lowest internal resolution | 5.3 | 15.1 |
+| Pad hover in motion, before at full size, after at 80% | 11.9 | 14.3 |
+
+Times are from a software renderer at 480 x 270, so read them as rough ratios only.
+
+| Time per frame, ms | Low Quality | High Quality | Ultra at 80% |
 | --- | --- | --- | --- |
-| Time per frame, orbit / re-entry / pad | 1.0 / 0.9 / 1.0 s | 3.0 / 2.3 / 3.4 s | 3.2 / 3.4 / 2.9 s |
-| Ultra against High Quality | | | 1.07x / 1.50x / 0.85x |
-| Draw calls, orbit / re-entry / pad | 61 / 50 / 108 | 61 / 50 / 111 | 70 / 60 / 121 |
-| Triangles, pad | 134,000 | 134,000 | 134,000 |
-| Shadow map | 4096, about 67 MB | 6144, about 151 MB | 6144, about 151 MB |
-| Frame buffers at 2560 x 1440 (calculated) | | about 600 MB | about 540 MB |
+| Orbit | 491 | 1538 | 464 |
+| Re-entry | 423 | 1219 | 552 |
+| Pad | 425 | 1851 | 833 |
 
-My estimate, not a measurement: a card that runs High Quality at 60 fps should run Ultra at 40 to 65, lowest during
-re-entry and when the camera is inside the exhaust or steam. The existing dynamic resolution still applies.
-If it is too slow, lower these first in `QUALITY.max` in `src/render/pipeline.ts`: `cloud`, `plume`, `cloudScale`.
+| | High Quality | Ultra |
+| --- | --- | --- |
+| Shadow map | 6144, about 151 MB | 6144, about 151 MB |
+| Frame buffers at 2560 x 1440 (calculated) | about 600 MB | about 390 MB |
+
+Frame rate on a real card is still not measured. Press F2 in the game for the frame rate, the card's time per frame and
+the size being drawn. If it is too slow, lower `cloud`, `plume` or `cloudScale` in `QUALITY.max` in
+`src/render/pipeline.ts`.
 
 ## Weakest points
 

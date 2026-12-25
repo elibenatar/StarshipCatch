@@ -11,6 +11,8 @@ export const tier = { on: false };
 export const lit = {
   /** Width of the shadow map in metres, softness of the sun's edge (1 = bare solar disc), and a frame counter. */
   uShSpan: { value: 270 } as IUniform<number>, uShSoft: { value: 1 } as IUniform<number>, uShFrame: { value: 0 } as IUniform<number>,
+  /** Drawn pixels per screen pixel, so surface detail is resolved for the screen. */
+  uPxK: { value: 1 } as IUniform<number>,
   /** Light thrown up the hull by the exhaust. */
   uJet: { value: new Vector3() } as IUniform<Vector3>,
   /** Skin temperature from the airflow, 0..1, for the booster's fall. */
@@ -60,15 +62,15 @@ interface Patch { uniforms?: Record<string, IUniform>; head?: string; vert?: [st
 function hull(base: ConstructorParameters<typeof MeshPhysicalMaterial>[0], p: Patch): MeshPhysicalMaterial {
   const m = new MeshPhysicalMaterial({ ...base, anisotropy: 0.5 });
   m.onBeforeCompile = (s) => {
-    Object.assign(s.uniforms, { uJet: lit.uJet, uTimeS: surf.uTime }, p.uniforms);
+    Object.assign(s.uniforms, { uJet: lit.uJet, uTimeS: surf.uTime, uPxK: lit.uPxK }, p.uniforms);
     s.vertexShader = s.vertexShader
       .replace('#include <common>', `#include <common>\nvarying vec3 vOP; varying vec3 vON;\n${p.vert?.[0] ?? ''}`)
       .replace('#include <begin_vertex>', '#include <begin_vertex>\n#ifdef USE_INSTANCING\n vOP = (instanceMatrix * vec4(position, 1.0)).xyz;\n#else\n vOP = position;\n#endif\n vON = normal;\n' + (p.vert?.[1] ?? ''));
     s.fragmentShader = s.fragmentShader
-      .replace('#include <common>', `#include <common>\nvarying vec3 vOP; varying vec3 vON;\nuniform mat3 normalMatrix; uniform vec3 uJet; uniform float uTimeS;\n${NOISE}\n${p.head ?? ''}`)
+      .replace('#include <common>', `#include <common>\nvarying vec3 vOP; varying vec3 vON;\nuniform mat3 normalMatrix; uniform vec3 uJet; uniform float uTimeS, uPxK;\n${NOISE}\n${p.head ?? ''}`)
       .replace('#include <color_fragment>', `#include <color_fragment>
         vec3 colMul = vec3(1.0), glow = vec3(0.0), bend = vec3(0.0), along = vec3(0.0, 1.0, 0.0), across = vec3(1.0, 0.0, 0.0); float roughAdd = 0.0, metalMul = 1.0, aniso = 0.0, cav = 1.0;
-        float px = length(fwidth(vOP)); vec3 P = vOP, N0 = normalize(vON);
+        float px = length(fwidth(vOP)) * uPxK; vec3 P = vOP, N0 = normalize(vON);
         { ${p.body} }
         diffuseColor.rgb *= colMul;`)
       .replace('#include <roughnessmap_fragment>', '#include <roughnessmap_fragment>\nroughnessFactor = clamp(roughnessFactor + roughAdd, 0.05, 1.0);')

@@ -75,6 +75,14 @@ float phaseM(float c) { return hg(c, 0.78) * 0.85 + hg(c, 0.2) * 0.15; }
 // --- clouds ----------------------------------------------------------------------------------
 #define C_BOT 1150.0
 #define C_TOP 2500.0
+#ifdef ULTRA
+// The broad shape alone: enough for shadows and shafts, at a third of the price.
+float cloudCoverLo(vec2 xz) {
+  vec2 p = xz + uCloudDrift, w = (textureLod(tNoise, p / 93000.0 + 0.71, 0.0).rg - 0.5) * 15000.0;
+  float m = textureLod(tNoise, (p + w) / 61000.0, 0.0).r * 0.44 + textureLod(tNoise, (p + w * 0.4) / 17000.0 + 0.37, 0.0).g * 0.27 + textureLod(tNoise, p / 420000.0 + 0.11, 0.0).r * 0.55;
+  return smoothstep(1.03 - uCover, 1.33 - uCover, m);
+}
+#endif
 float cloudCover(vec2 xz) {
   vec2 p = xz + uCloudDrift;
   float a = textureLod(tNoise, p / 61000.0, 0.0).r, b = textureLod(tNoise, p / 17000.0 + 0.37, 0.0).g;
@@ -83,6 +91,7 @@ float cloudCover(vec2 xz) {
   // swirl the fields into each other and let finer cells chew the edges, so decks fray instead of ending in beads
   vec2 w = (textureLod(tNoise, p / 93000.0 + 0.71, 0.0).rg - 0.5) * 15000.0;
   a = textureLod(tNoise, (p + w) / 61000.0, 0.0).r; b = textureLod(tNoise, (p + w * 0.4) / 17000.0 + 0.37, 0.0).g;
+  float broad = a * 0.44 + b * 0.27 + c * 0.55; if (broad < 0.80 - uCover) return 0.0; // clear sky: no detail could change that
   float d1 = textureLod(tNoise, (p + w * 0.15) / 5200.0 + 0.13, 0.0).b, d2 = textureLod(tNoise, p / 1700.0 + 0.53, 0.0).r;
   float m = a * 0.44 + b * 0.27 + c * 0.55 + (d1 - 0.5) * 0.10;
   // looked down on, a deck is really thousands of small cells; from below that detail belongs to the 3D noise instead
@@ -102,7 +111,11 @@ float cloudCover(vec2 xz) {
 float cloudDensity(vec3 p, float h, float lod) {
   float y = (h - C_BOT) / (C_TOP - C_BOT);
   if (y < 0.0 || y > 1.0) return 0.0;
+#ifdef ULTRA
+  float cov = lod > 2.4 ? cloudCoverLo(p.xz) : cloudCover(p.xz);
+#else
   float cov = cloudCover(p.xz);
+#endif
   if (cov < 0.01) return 0.0;
   float prof = smoothstep(0.0, 0.09, y) * smoothstep(0.35 + 0.65 * cov, 0.12, y);
   vec3 q = vec3(p.x + uCloudDrift.x, h, p.z + uCloudDrift.y);
@@ -152,6 +165,9 @@ float cloudShadow(vec2 xz) {
 export const GROUND = /* glsl */ `
 uniform sampler2D tL0, tL1, tL2, tM0, tM1, tM2;
 uniform float uPad; // floodlights
+#ifdef ULTRA
+float groundMip = 1.0; // how much finer than a pixel the caller is asking for; waves should not follow
+#endif
 #ifdef EXTREME
 uniform sampler2D tXA; // wetness and vegetation; in Extreme tL0 and tM0 hold the matching winter pass
 #endif
@@ -225,7 +241,13 @@ vec3 shadeGround(vec3 rd, float t, vec2 g, vec2 gx, vec2 gy, bool rough) {
     float fine = smoothstep(45.0, 6.0, px);
     vec2 jw = ((noiseMix(g, gx, gy, 131.0).rg - 0.5) * 18.0 + (noiseMix(g + 9.0, gx, gy, 29.0).gb - 0.5) * 5.0) * fine;
     vec2 ux = (g + jw) / 20480.0 + 0.5, a = gx / 20480.0, b = gy / 20480.0;
+#ifdef ULTRA
+    // smooth magnification only matters where a texel is bigger than a pixel
+    bool big = px < 9.0;
+    vec3 xa = decodeAlbedo(big ? smoothTex(tL0, ux, a, b).rgb : textureGrad(tL0, ux, a, b).rgb); vec2 xm = big ? smoothTex(tM0, ux, a, b).rg : textureGrad(tM0, ux, a, b).rg, aux = big ? smoothTex(tXA, ux, a, b).rg : textureGrad(tXA, ux, a, b).rg;
+#else
     vec3 xa = decodeAlbedo(smoothTex(tL0, ux, a, b).rgb); vec2 xm = smoothTex(tM0, ux, a, b).rg, aux = smoothTex(tXA, ux, a, b).rg;
+#endif
     // restore the local contrast the satellite's optics took away
     vec3 blur = decodeAlbedo(textureGrad(tL0, ux, a + vec2(0.0030, 0.0), b + vec2(0.0, 0.0030)).rgb);
 #ifdef ULTRA
@@ -283,7 +305,11 @@ vec3 shadeGround(vec3 rd, float t, vec2 g, vec2 gx, vec2 gy, bool rough) {
     float scrub = smoothstep(0.54, 0.66, a.b) * k * smoothstep(0.16, 0.07, alb.r);
     alb = mix(alb, vec3(0.028, 0.038, 0.016), scrub * 0.75);
 #ifdef EXTREME
+#ifdef ULTRA
+    vec4 t1 = vec4(0.5), t2 = vec4(0.5); if (px < 0.9) { t1 = noiseMix(g, gx, gy, 5.3); t2 = noiseMix(g + 5.0, gx, gy, 2.1); }
+#else
     vec4 t1 = noiseMix(g, gx, gy, 5.3), t2 = noiseMix(g + 5.0, gx, gy, 2.1);
+#endif
 #ifdef ULTRA
     float tuft = smoothstep(0.85, 0.10, px) * k; // finer sampling would show this small tile repeating
 #else
@@ -310,6 +336,9 @@ vec3 shadeGround(vec3 rd, float t, vec2 g, vec2 gx, vec2 gy, bool rough) {
     float ripple = smoothstep(90.0, 0.4, px);
     vec2 w = vec2(0.0);
     if (!rough && ripple > 0.0) {
+#ifdef ULTRA
+      gx /= groundMip; gy /= groundMip;
+#endif
       vec2 d1 = vec2(-0.8, 0.55) * uTime, d2 = vec2(-0.45, -0.9) * uTime;
       vec4 a = noiseMix(g + d1 * 5.0, gx, gy, 97.0), b = noiseMix(g + d2 * 2.2, gx, gy, 31.0), c = noiseMix(g + d1 * 11.0, gx, gy, 383.0);
       w = ((a.rg - 0.5) * 0.24 + (b.gb - 0.5) * 0.21 + (c.rg - 0.5) * 0.17) * ripple * mix(0.10, 1.0, open);
@@ -404,6 +433,9 @@ vec3 marchAir(vec3 rd, float muUp, float tMax, int N, float jitter, vec4 cloud, 
   float c = dot(rd, uSun), pr = phaseR(c), pm = phaseM(c);
   float mu0 = dot(uUp, uSun), prev = t0, span = t1 - t0;
   float ex = uAlt > 30000.0 && muUp < 0.0 ? 0.75 : 1.8; // concentrate samples where the air is dense
+#ifdef ULTRA
+  float shade = 1.0;
+#endif
   for (int i = 0; i < N; i++) {
     float a = float(i + 1) / float(N);
     float te = t0 + span * pow(a, ex), dt = te - prev;
@@ -418,7 +450,10 @@ vec3 marchAir(vec3 rd, float muUp, float tMax, int N, float jitter, vec4 cloud, 
 #ifdef ULTRA
     // direct light is cut off under the clouds, which draws shafts through the haze; the horizon keeps a warm Mie skirt
     float beam = 1.0;
-    if (h < C_BOT && dt < 9000.0) beam = mix(1.0, cloudShadow((uCam + rd * t).xz), 0.85 * smoothstep(C_BOT, 700.0, h));
+    if (h < C_BOT && dt < 9000.0) {
+      if ((i & 1) == 0 || i < 2) { vec2 q = (uCam + rd * t).xz + uSun.xz / max(uSun.y, 0.12) * 1600.0; shade = 1.0 - 0.72 * smoothstep(0.35, 0.85, cloudCoverLo(q)); }
+      beam = mix(1.0, shade, 0.85 * smoothstep(C_BOT, 700.0, h));
+    }
     vec3 S = uSunE * (sc * transTo(h, mus) * beam + (RAY * dr + MIE_S * dm) * multiAt(h, mus));
 #else
     vec3 S = uSunE * (sc * transTo(h, mus) + (RAY * dr + MIE_S * dm) * multiAt(h, mus));

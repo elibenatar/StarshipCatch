@@ -1,5 +1,5 @@
 import {
-  AdditiveBlending, GLSL3, HalfFloatType, LinearFilter, Matrix3, Matrix4, Mesh, NoBlending, OrthographicCamera, PlaneGeometry, RGBAFormat, Scene, ShaderMaterial, Vector2, Vector3, Vector4,
+  AdditiveBlending, CustomBlending, GLSL3, HalfFloatType, LinearFilter, Matrix3, Matrix4, Mesh, NoBlending, OneFactor, OneMinusSrcAlphaFactor, OrthographicCamera, PlaneGeometry, RGBAFormat, Scene, ShaderMaterial, Vector2, Vector3, Vector4,
   WebGLRenderTarget, type IUniform, type PerspectiveCamera, type Quaternion, type Texture, type WebGLRenderer,
 } from 'three';
 import { SKY_COMMON } from '../sky.glsl.ts';
@@ -50,14 +50,14 @@ void main() {
   if (px < uPx.y * 1.5) { oCol = vec4(1.0, d, 0.0, 1.0); return; }
   float n0 = fract(ign(gl_FragCoord.xy) + uFrame * 0.61803399), n1 = fract(ign(gl_FragCoord.yx + 37.0) + uFrame * 0.7548777);
   float occ = 0.0, open = 0.0;
-  for (int s = 0; s < 3; s++) {
-    float a = (float(s) + n0) / 3.0 * PI; vec2 dir = vec2(cos(a) * uTan.y / uTan.x, sin(a)) * px;
+  for (int s = 0; s < 2; s++) {
+    float a = (float(s) + n0) / 2.0 * PI; vec2 dir = vec2(cos(a) * uTan.y / uTan.x, sin(a)) * px;
     vec3 T = normalize(uRight * cos(a) + uUpV * sin(a)); T = normalize(T - V * dot(T, V));
     vec3 ax = cross(T, V), Np = N - ax * dot(N, ax); float nl = length(Np); Np /= max(nl, 1e-4);
     float gam = sign(dot(Np, T)) * acos(clamp(dot(Np, V), -1.0, 1.0));
     float h1 = -1.0, h2 = -1.0;
-    for (int i = 0; i < 5; i++) {
-      float k = (float(i) + n1) / 5.0; k = max(k * k, uPx.y * 1.1 / px); // at least a pixel out
+    for (int i = 0; i < 4; i++) {
+      float k = (float(i) + n1) / 4.0; k = max(k * k, uPx.y * 1.1 / px); // at least a pixel out
       vec3 A = at(vUv + dir * k) - P, B = at(vUv - dir * k) - P;
       float la = max(length(A), 1e-3), lb = max(length(B), 1e-3);
       // a point on the surface itself says nothing: ask for a little clearance, more at a distance
@@ -102,13 +102,17 @@ void main() {
   oCol = vec4(m.rgb * mix(1.0, ao, mix(0.92, 0.42, smoothstep(0.01, 0.12, l))), m.a);
 }`;
 
-/** Temporal anti-aliasing. Land and sky are followed in the tower's frame, the vehicles in their own. */
+/**
+ * Temporal anti-aliasing and upscaling. The scene arrives at a reduced, jittered resolution; the history is
+ * kept at the screen's own, and each frame's samples are placed where they truly fell. Land and sky are
+ * followed in the tower's frame, the vehicles in their own.
+ */
 const TAA = /* glsl */ `
 ${SKY_COMMON}${RAY}${DIST}
 in vec2 vUv; out vec4 oCol;
-uniform sampler2D tCur, tHist; uniform vec2 uPx;
+uniform sampler2D tCur, tHist; uniform vec2 uIn, uPx, uJit; // input size, output pixel, this frame's shift in screen units
 uniform mat4 uPrevVP; uniform vec3 uCamDelta; uniform float uAlpha;
-// per vehicle: base relative to the camera now, then, and the rotation from then to now
+// per vehicle: base relative to the camera now, then, and the rotation from now to then
 uniform vec3 uB0[2], uB1[2], uAx[2]; uniform mat3 uRot[2]; uniform float uLen[2];
 vec3 ycc(vec3 c) { return vec3(dot(c, vec3(0.25, 0.5, 0.25)), dot(c, vec3(0.5, 0.0, -0.5)), dot(c, vec3(-0.25, 0.5, -0.25))); }
 vec3 rgb(vec3 c) { float t = c.x - c.z; return vec3(t + c.y, c.x + c.z, t - c.y); }
@@ -125,14 +129,24 @@ vec3 histAt(vec2 uv) {
   return max(r.rgb / r.a, vec3(0.0));
 }
 void main() {
-  vec4 raw = textureLod(tCur, vUv, 0.0);
-  // the closest thing in the neighbourhood decides the motion, so outlines move with their object
-  vec2 bestO = vec2(0.0); float bestZ = 2.0;
-  for (int y = -1; y <= 1; y++) for (int x = -1; x <= 1; x++) { float z = textureLod(tDepth, vUv + vec2(x, y) * uPx, 0.0).r; if (z < bestZ) { bestZ = z; bestO = vec2(x, y) * uPx; } }
-  vec3 rd = viewRay(vUv); bool m; float d = sceneAt(vUv + bestO, viewRay(vUv + bestO), m);
-  vec3 P = rd * d, Q = P + uCamDelta;
-  // exhaust and plasma have no depth: they ride with the vehicle
-  bool fx = raw.a > 0.03;
+  // where this output pixel lies among the input's samples, once their shift is taken out
+  vec2 off = uJit * 0.5, pin = (vUv - off) * uIn; ivec2 ic = ivec2(floor(pin)), hiP = ivec2(uIn) - 1;
+  // reach of one sample, measured in output pixels: tight, so detail lands where it belongs
+  float up = 1.0 / (uPx.y * uIn.y), tight = 2.9 * min(up * up, 4.0);
+  vec3 sum = vec3(0.0), m1 = vec3(0.0), m2 = vec3(0.0), mn = vec3(1e9), mx = vec3(-1e9); float ws = 0.0, near = 0.0, fxA = 0.0, bestZ = 2.0; ivec2 bestP = ic;
+  for (int y = -1; y <= 1; y++) for (int x = -1; x <= 1; x++) {
+    ivec2 q = clamp(ic + ivec2(x, y), ivec2(0), hiP);
+    vec4 t = texelFetch(tCur, q, 0); vec3 s = ycc(comp(max(t.rgb, vec3(0.0))));
+    vec2 d = vec2(ic + ivec2(x, y)) + 0.5 - pin; float r2 = dot(d, d), w = exp(-r2 * tight) + 1e-4 * exp(-r2 * 2.0);
+    sum += s * w; ws += w; near = max(near, exp(-r2 * tight)); fxA = max(fxA, t.a * step(dot(d, d), 1.0));
+    m1 += s; m2 += s * s; mn = min(mn, s); mx = max(mx, s);
+    // the closest thing in the neighbourhood decides the motion, so outlines move with their object
+    float z = texelFetch(tDepth, q, 0).r; if (z < bestZ) { bestZ = z; bestP = q; }
+  }
+  vec3 cur = sum / ws; m1 /= 9.0; vec3 sd = sqrt(max(m2 / 9.0 - m1 * m1, vec3(0.0)));
+  vec2 bu = (vec2(bestP) + 0.5) / uIn; bool m; float d = sceneAt(bu, viewRay(bu + off), m);
+  vec3 rd = viewRay(vUv), P = rd * d, Q = P + uCamDelta;
+  bool fx = fxA > 0.03; // exhaust and plasma have no depth: they ride with the vehicle
   for (int i = 0; i < 2; i++) {
     if (uLen[i] <= 0.0) continue;
     vec3 S = P;
@@ -143,15 +157,30 @@ void main() {
     Q = uRot[i] * o + uB1[i]; break;
   }
   vec4 q = uPrevVP * vec4(Q, 1.0); vec2 h = q.xy / q.w * 0.5 + 0.5;
-  vec3 c = comp(max(raw.rgb, vec3(0.0))), m1 = vec3(0.0), m2 = vec3(0.0), mn = vec3(1e9), mx = vec3(-1e9);
-  for (int y = -1; y <= 1; y++) for (int x = -1; x <= 1; x++) { vec3 s = ycc(comp(max(textureLod(tCur, vUv + vec2(x, y) * uPx, 0.0).rgb, vec3(0.0)))); m1 += s; m2 += s * s; mn = min(mn, s); mx = max(mx, s); }
-  m1 /= 9.0; vec3 sd = sqrt(max(m2 / 9.0 - m1 * m1, vec3(0.0)));
-  if (q.w <= 0.0 || any(lessThan(h, vec2(0.0))) || any(greaterThan(h, vec2(1.0)))) { oCol = vec4(raw.rgb, 1.0); return; }
-  vec3 H = ycc(histAt(h)), lo = max(m1 - sd * 1.35, mn), hi = min(m1 + sd * 1.35, mx);
+  if (uAlpha >= 1.0 || q.w <= 0.0 || any(lessThan(h, vec2(0.0))) || any(greaterThan(h, vec2(1.0)))) { oCol = vec4(expd(clamp(rgb(cur), vec3(0.0), vec3(3.99))), 1.0); return; }
+  // what holds still on screen may keep detail finer than this frame's samples can show; what moves is held closer to them
+  float still = (1.0 - smoothstep(0.02, 0.6, length((h - vUv) / uPx))) * (fx ? 0.0 : 1.0); vec3 slack = (mx - mn) * 0.45 * still; float gm = mix(1.35, 2.6, still);
+  vec3 H = ycc(histAt(h)), lo = max(m1 - sd * gm, mn - slack), hi = min(m1 + sd * gm, mx + slack);
   // pull the history to the edge of what is plausible here, along the line to the mean
   vec3 dv = H - m1, un = abs(dv) / max(vec3(1e-5), max(hi - m1, m1 - lo)); float k = max(un.x, max(un.y, un.z)); if (k > 1.0) H = m1 + dv / k;
-  float a = max(uAlpha, fx ? 0.16 : 0.0);
-  oCol = vec4(expd(clamp(rgb(mix(H, ycc(c), a)), vec3(0.0), vec3(3.99))), 1.0);
+  // a sample that fell close by counts for more than one interpolated from its neighbours
+  float a = max(uAlpha, fx ? 0.13 : 0.0) * (0.10 + 1.5 * near);
+  oCol = vec4(expd(clamp(rgb(mix(H, cur, min(a, 1.0))), vec3(0.0), vec3(3.99))), 1.0);
+}`;
+
+/** Soft volumes are marched at half size; this lays them over the frame without bleeding across outlines. */
+const VOLUME_UP = /* glsl */ `
+precision highp float;
+in vec2 vUv; out vec4 oCol;
+uniform sampler2D tVol, tDepth; uniform vec2 uPx, uNF;
+float dist(vec2 u) { float z = textureLod(tDepth, u, 0.0).r; return z >= 1.0 ? 1e6 : uNF.x * uNF.y / (uNF.y - z * (uNF.y - uNF.x)); }
+void main() {
+  float d = dist(vUv); vec2 q = vUv / uPx - 0.5, b = floor(q), f = q - b; vec4 s = vec4(0.0); float ws = 0.0;
+  for (int j = 0; j < 4; j++) {
+    vec2 o = vec2(j & 1, j >> 1), u = (b + o + 0.5) * uPx; float w = (mix(1.0 - f.x, f.x, o.x) * mix(1.0 - f.y, f.y, o.y) + 1e-3) / (0.01 + min(abs(dist(u) - d) / d, 1.0));
+    s += textureLod(tVol, u, 0.0) * w; ws += w;
+  }
+  oCol = s / ws;
 }`;
 
 /** Mean and mean square of log luminance in 8 pixel blocks. */
@@ -247,7 +276,7 @@ void main() {
   // contrast-adaptive sharpening, done in a compressed space so bright edges do not ring
   vec3 n = squash(textureLod(tHdr, uv + vec2(0.0, uPx.y), 0.0).rgb * uExp), s = squash(textureLod(tHdr, uv - vec2(0.0, uPx.y), 0.0).rgb * uExp), e = squash(textureLod(tHdr, uv + vec2(uPx.x, 0.0), 0.0).rgb * uExp), w = squash(textureLod(tHdr, uv - vec2(uPx.x, 0.0), 0.0).rgb * uExp), q = squash(c);
   vec3 mn = min(q, min(min(n, s), min(e, w))), mx = max(q, max(max(n, s), max(e, w)));
-  vec3 amp = sqrt(clamp(min(mn, 1.0 - mx) / max(mx, vec3(1e-4)), 0.0, 1.0)) * -0.135;
+  vec3 amp = sqrt(clamp(min(mn, 1.0 - mx) / max(mx, vec3(1e-4)), 0.0, 1.0)) * -0.145;
   q = clamp(((n + s + e + w) * amp + q) / (1.0 + 4.0 * amp), 0.0, 0.9985); c = q / max(1.0 - luma(q), 1e-3);
 
   // local exposure: squeeze the broad light levels, leave the detail on top of them alone
@@ -294,10 +323,12 @@ export class UltraPost {
   readonly jitter = new Vector2();
   space = 0;
 
-  private readonly mats: Record<'ao' | 'aoBlur' | 'aoApply' | 'taa' | 'lum' | 'blur' | 'bright' | 'down' | 'up' | 'final', ShaderMaterial>;
+  private readonly mats: Record<'ao' | 'aoBlur' | 'aoApply' | 'volume' | 'taa' | 'lum' | 'blur' | 'bright' | 'down' | 'up' | 'final', ShaderMaterial>;
   private readonly quad: Mesh; private readonly scene = new Scene(); private readonly ortho = new OrthographicCamera(-1, 1, 1, -1, 0, 1);
-  private ao: WebGLRenderTarget[] = []; private shaded: WebGLRenderTarget | null = null; private hist: WebGLRenderTarget[] = []; private lum: WebGLRenderTarget[] = []; private bloom: WebGLRenderTarget[] = [];
-  private w = 0; private h = 0;
+  private ao: WebGLRenderTarget[] = []; private shaded: WebGLRenderTarget | null = null;
+  /** Half-size target for the soft volumes. */
+  vol: WebGLRenderTarget | null = null; private hist: WebGLRenderTarget[] = []; private lum: WebGLRenderTarget[] = []; private bloom: WebGLRenderTarget[] = [];
+  private w = 0; private h = 0; private ow = 0; private oh = 0;
   private n = 0; private since = 0;
   private readonly was: { base: Vector3; q: Quaternion }[] = [];
   private readonly prevVP = new Matrix4(); private readonly prevCam = new Vector3(); private readonly prevOrigin = new Vector3();
@@ -308,8 +339,9 @@ export class UltraPost {
     this.mats = {
       ao: mk(AO, { ...u, tDepth: v(), uNF, uPx: px(), uRad: { value: 4.5 } }),
       aoApply: mk(AO_APPLY, { tSrc: v(), tAO: v(), uSunE: { value: new Vector3() } }),
+      volume: mk(VOLUME_UP, { tVol: v(), tDepth: v(), uPx: px(), uNF }),
       aoBlur: mk(AO_BLUR, { tSrc: v(), uPx: px() }),
-      taa: mk(TAA, { ...u, tDepth: v(), uNF, tCur: v(), tHist: v(), uPx: px(), uPrevVP: { value: new Matrix4() }, uCamDelta: { value: new Vector3() }, uAlpha: { value: 1 }, uB0: { value: [new Vector3(), new Vector3()] }, uB1: { value: [new Vector3(), new Vector3()] }, uAx: { value: [new Vector3(), new Vector3()] }, uRot: { value: [new Matrix3(), new Matrix3()] }, uLen: { value: [0, 0] } }),
+      taa: mk(TAA, { ...u, tDepth: v(), uNF, tCur: v(), tHist: v(), uIn: px(), uPx: px(), uJit: { value: this.jitter }, uFwd: { value: new Vector3() }, uPrevVP: { value: new Matrix4() }, uCamDelta: { value: new Vector3() }, uAlpha: { value: 1 }, uB0: { value: [new Vector3(), new Vector3()] }, uB1: { value: [new Vector3(), new Vector3()] }, uAx: { value: [new Vector3(), new Vector3()] }, uRot: { value: [new Matrix3(), new Matrix3()] }, uLen: { value: [0, 0] } }),
       lum: mk(LUM, { tSrc: v(), uPx: px(), uExp: { value: 1 } }),
       blur: mk(BLUR, { tSrc: v(), uPx: px() }),
       bright: mk(BRIGHT, { tSrc: v(), uPx: px(), uExp: { value: 1 } }),
@@ -318,19 +350,29 @@ export class UltraPost {
       final: mk(FINAL, { tHdr: v(), tBloom: v(), tLum: v(), tNoise3: u.tNoise3, uWB: { value: new Vector3(1, 1, 1) }, uSunScr: { value: new Vector3() }, uSunTint: { value: new Vector3() }, uShA: { value: new Vector3() }, uShB: { value: new Vector3() }, uShK: { value: 0 }, uExp: { value: 1 }, uTime: u.uTime, uAspect: { value: 1 }, uGrain: { value: 0.012 }, uSpace: { value: 0 }, uPx: px() }),
     };
     this.mats.up.blending = AdditiveBlending;
+    Object.assign(this.mats.volume, { blending: CustomBlending, blendSrc: OneFactor, blendDst: OneMinusSrcAlphaFactor, transparent: true });
     this.quad = new Mesh(new PlaneGeometry(2, 2), this.mats.final); this.quad.frustumCulled = false; this.scene.add(this.quad);
   }
 
-  resize(w: number, h: number) {
-    if (w === this.w && h === this.h) return;
-    this.dispose(); this.w = w; this.h = h;
+  /** w, h: what the scene is drawn at. ow, oh: what reaches the screen. */
+  resize(w: number, h: number, ow: number, oh: number) {
     const o = { type: HalfFloatType, format: RGBAFormat, minFilter: LinearFilter, magFilter: LinearFilter, depthBuffer: false } as const;
-    const rt = (a: number, b: number) => new WebGLRenderTarget(Math.max(2, Math.round(a)), Math.max(2, Math.round(b)), o);
-    this.ao = [rt(w / 2, h / 2), rt(w / 2, h / 2)]; this.shaded = rt(w, h); this.hist = [rt(w, h), rt(w, h)]; this.lum = [rt(w / 8, h / 8), rt(w / 8, h / 8)];
-    this.bloom = []; for (let i = 1; i < 8 && Math.min(w, h) >> i > 4; i++) this.bloom.push(rt(w / 2 ** i, h / 2 ** i));
+    const rt = (a: number, b: number) => new WebGLRenderTarget(Math.max(2, Math.round(a)), Math.max(2, Math.round(b)), o), drop = (l: (WebGLRenderTarget | null)[]) => l.forEach((t) => t?.dispose());
+    if (w !== this.w || h !== this.h) {
+      drop([...this.ao, this.shaded, this.vol]); this.w = w; this.h = h;
+      this.ao = [rt(w / 2, h / 2), rt(w / 2, h / 2)]; this.shaded = rt(w, h); this.vol = rt(w / 2, h / 2);
+    }
+    // the history belongs to the screen, so a change of internal resolution goes unnoticed
+    if (ow === this.ow && oh === this.oh) return;
+    drop([...this.hist, ...this.lum, ...this.bloom]); this.ow = ow; this.oh = oh;
+    this.hist = [rt(ow, oh), rt(ow, oh)]; this.lum = [rt(ow / 8, oh / 8), rt(ow / 8, oh / 8)];
+    this.bloom = []; for (let i = 1; i < 8 && Math.min(ow, oh) >> i > 4; i++) this.bloom.push(rt(ow / 2 ** i, oh / 2 ** i));
     this.cut();
   }
-  dispose() { this.shaded?.dispose(); this.shaded = null; for (const t of [...this.ao, ...this.hist, ...this.lum, ...this.bloom]) t.dispose(); this.ao = []; this.hist = []; this.lum = []; this.bloom = []; this.w = this.h = 0; }
+  dispose() {
+    for (const t of [...this.ao, this.shaded, this.vol, ...this.hist, ...this.lum, ...this.bloom]) t?.dispose();
+    this.ao = []; this.shaded = this.vol = null; this.hist = []; this.lum = []; this.bloom = []; this.w = this.h = this.ow = this.oh = 0;
+  }
   cut() { this.since = 0; }
 
   private pass(m: ShaderMaterial, rt: WebGLRenderTarget | null) { this.quad.material = m; this.r.setRenderTarget(rt); this.r.render(this.scene, this.ortho); }
@@ -338,7 +380,8 @@ export class UltraPost {
   /** Offset the frame by part of a pixel; returns it in clip units. */
   nextJitter(): Vector2 {
     this.n++;
-    const i = (this.n % 16) + 1;
+    // enough distinct offsets that every screen pixel is hit squarely, even when drawing at half size
+    const i = (this.n % 32) + 1;
     return this.jitter.set(((halton(i, 2) - 0.5) * 2) / this.w, ((halton(i, 3) - 0.5) * 2) / this.h);
   }
 
@@ -351,11 +394,18 @@ export class UltraPost {
     return this.shaded!.texture;
   }
 
+  /** Blend the half-size volumes into the frame. */
+  layVolumes(to: WebGLRenderTarget, depth: Texture) {
+    const u = this.mats.volume.uniforms, v = this.vol!; u.tVol.value = v.texture; u.tDepth.value = depth; u.uPx.value.set(1 / v.width, 1 / v.height); this.pass(this.mats.volume, to);
+  }
+
   /** From the finished linear frame to the screen. */
   finish(hdr: WebGLRenderTarget, depth: Texture, camera: PerspectiveCamera, cam: Vector3, origin: Vector3, exposure: number, wb: Vector3, sunScr: Vector3, sunTint: Vector3) {
     const { mats: m } = this, t = m.taa.uniforms, [prev, now] = this.n & 1 ? [this.hist[0], this.hist[1]] : [this.hist[1], this.hist[0]];
     const rot = camera.matrixWorldInverse.clone().setPosition(0, 0, 0), vp = new Matrix4().multiplyMatrices(camera.projectionMatrix, rot);
-    t.tCur.value = hdr.texture; t.tHist.value = prev.texture; t.tDepth.value = depth; t.uPx.value.set(1 / this.w, 1 / this.h);
+    t.tCur.value = hdr.texture; t.tHist.value = prev.texture; t.tDepth.value = depth; t.uIn.value.set(this.w, this.h); t.uPx.value.set(1 / this.ow, 1 / this.oh);
+    // the true view direction: the shared one still carries this frame's jitter, and using it here would smear the history
+    const e = camera.matrixWorld.elements; t.uFwd.value.set(-e[8], -e[9], -e[10]);
     t.uPrevVP.value.copy(this.prevVP); t.uCamDelta.value.copy(cam).sub(this.prevCam);
     for (let i = 0; i < 2; i++) {
       const v = this.movers[i], o = this.was[i];
@@ -367,12 +417,12 @@ export class UltraPost {
       t.uRot.value[i].setFromMatrix4(new Matrix4().makeRotationFromQuaternion(o.q.clone().multiply(v.q.clone().invert())));
     }
     this.since++;
-    t.uAlpha.value = this.since <= 1 ? 1 : Math.max(1 / this.since, 0.07);
+    t.uAlpha.value = this.since <= 1 ? 1 : Math.max(1 / this.since, 0.085);
     this.pass(m.taa, now);
     this.prevVP.copy(vp); this.prevCam.copy(cam); this.prevOrigin.copy(origin);
     this.was.length = 0; for (const v of this.movers) this.was.push({ base: v.base.clone(), q: v.q.clone() });
 
-    const lu = m.lum.uniforms; lu.tSrc.value = now.texture; lu.uPx.value.set(1 / this.w, 1 / this.h); lu.uExp.value = exposure; this.pass(m.lum, this.lum[0]);
+    const lu = m.lum.uniforms; lu.tSrc.value = now.texture; lu.uPx.value.set(1 / this.ow, 1 / this.oh); lu.uExp.value = exposure; this.pass(m.lum, this.lum[0]);
     const bl = m.blur.uniforms;
     for (const k of [1, 2.4]) {
       bl.tSrc.value = this.lum[0].texture; bl.uPx.value.set(k / this.lum[0].width, 0); this.pass(m.blur, this.lum[1]);
@@ -380,13 +430,13 @@ export class UltraPost {
     }
 
     const b = this.bloom, br = m.bright.uniforms, d = m.down.uniforms, up = m.up.uniforms;
-    br.tSrc.value = now.texture; br.uPx.value.set(1 / this.w, 1 / this.h); br.uExp.value = exposure; this.pass(m.bright, b[0]);
+    br.tSrc.value = now.texture; br.uPx.value.set(1 / this.ow, 1 / this.oh); br.uExp.value = exposure; this.pass(m.bright, b[0]);
     for (let i = 1; i < b.length; i++) { d.tSrc.value = b[i - 1].texture; d.uPx.value.set(1 / b[i - 1].width, 1 / b[i - 1].height); this.pass(m.down, b[i]); }
     for (let i = b.length - 1; i > 0; i--) { up.tSrc.value = b[i].texture; up.uPx.value.set(1 / b[i].width, 1 / b[i].height); up.uGain.value = 0.52; this.pass(m.up, b[i - 1]); }
 
     const f = m.final.uniforms;
     f.tHdr.value = now.texture; f.tBloom.value = b[0].texture; f.tLum.value = this.lum[0].texture; f.uExp.value = exposure; f.uWB.value.copy(wb); f.uAspect.value = camera.aspect; f.uSpace.value = this.space;
-    f.uSunScr.value.copy(sunScr); f.uSunTint.value.copy(sunTint); f.uPx.value.set(1 / this.w, 1 / this.h);
+    f.uSunScr.value.copy(sunScr); f.uSunTint.value.copy(sunTint); f.uPx.value.set(1 / this.ow, 1 / this.oh);
     this.project(camera, f);
     this.pass(m.final, null);
   }

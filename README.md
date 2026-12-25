@@ -35,6 +35,7 @@ There are three graphics levels. High Quality adds a clear winter landscape with
 | ` | Autopilot on or off, at any point in the flight. Any flight key also takes control back |
 | B | HUD Assist on or off |
 | , . | Time warp |
+| F2 | Performance readout |
 | V, C, drag, scroll | Camera (chase, onboard, ship or flap, tower, ground, drone), recentre, orbit, zoom |
 | Esc, Backspace, H | Pause, restart, hide the display |
 
