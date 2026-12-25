@@ -19,6 +19,12 @@ const store = {
   set(k: string, v: unknown) { try { localStorage.setItem(`starship-catch:${k}`, JSON.stringify(v)); } catch { /* storage may be blocked */ } },
 };
 
+/** Saved menu choices. Graphics levels that no longer exist fall back to the lower of the two. */
+function savedSetup(): Partial<Setup> {
+  const s = store.get<Partial<Setup>>('setup', {});
+  return s.quality ? { ...s, quality: s.quality === 'extreme' ? 'extreme' : 'high' } : s;
+}
+
 const CONTROLS: [string, string[]][] = [
   ['Pitch and yaw', ['W', 'A', 'S', 'D']], ['Roll', ['Q', 'E']], ['Throttle up, down', ['R', 'F']], ['Full throttle, cut engines', ['Z', 'X']],
   ['Engine groups', ['1', '2', '3']], ['SAS modes', ['4', '…', '8']], ['SAS, RCS on or off', ['T', 'G']],
@@ -63,7 +69,7 @@ class Game {
     this.cams = new Cameras($('view'));
     this.input = new Input(() => (this.state === 'fly' ? this.sim : null), (a) => this.action(a), () => this.ap !== null);
     this.hud.onAuto = () => this.action({ type: 'autopilot' }); this.hud.onAssist = () => this.action({ type: 'assist' });
-    this.setup = { scenario: 'booster', tod: 'dawn', wind: 'calm', fuel: 'extra', quality: 'high', guidance: true, assist: true, ...store.get<Partial<Setup>>('setup', {}) };
+    this.setup = { scenario: 'booster', tod: 'dawn', wind: 'calm', fuel: 'extra', quality: 'high', guidance: true, assist: true, ...savedSetup() };
     this.sim = Sim.parked(this.setup.scenario);
     this.wireMenu();
     this.toMenu();
@@ -271,7 +277,7 @@ class Game {
 async function boot() {
   const bar = $('load-bar');
   try {
-    const setup = store.get<Partial<Setup>>('setup', {});
+    const setup = savedSetup();
     await new Promise((r) => setTimeout(r, 30)); // let the loading screen paint before the heavy work
     const pipe = new Pipeline($<HTMLCanvasElement>('view'), setup.quality ?? 'high');
     await pipe.loadTerrain('./', (f) => { bar.style.transform = `scaleX(${f * 0.85})`; });

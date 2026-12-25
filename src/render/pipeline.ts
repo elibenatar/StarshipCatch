@@ -9,12 +9,10 @@ import { GROUND, SKY_COMMON, SKY_MAIN } from './sky.glsl.ts';
 import { STEAM_GLSL, STEAM_MIN, STEAM_SIZE } from './steam.ts';
 import { altitude, clamp, upAt } from '../sim/world.ts';
 
-export type Quality = 'low' | 'medium' | 'high' | 'ultra' | 'extreme';
+/** The menu calls these Low Quality and High Quality. The names stay as saved in players' browsers. */
+export type Quality = 'high' | 'extreme';
 export const QUALITY: Record<Quality, { scale: number; msaa: number; air: number; cloud: number; cloudScale: number; shadow: number; plume: number; particles: number }> = {
-  low: { scale: 0.7, msaa: 2, air: 10, cloud: 16, cloudScale: 0.33, shadow: 1024, plume: 20, particles: 900 },
-  medium: { scale: 0.85, msaa: 4, air: 14, cloud: 26, cloudScale: 0.4, shadow: 2048, plume: 30, particles: 1600 },
   high: { scale: 1, msaa: 4, air: 18, cloud: 40, cloudScale: 0.5, shadow: 4096, plume: 44, particles: 2600 },
-  ultra: { scale: 1.25, msaa: 4, air: 28, cloud: 64, cloudScale: 0.6, shadow: 4096, plume: 64, particles: 4000 },
   extreme: { scale: 1.25, msaa: 4, air: 32, cloud: 96, cloudScale: 0.6, shadow: 6144, plume: 90, particles: 4000 },
 };
 
@@ -462,7 +460,7 @@ export class Pipeline {
     this.quad.frustumCulled = false;
     this.quadScene.add(this.quad);
 
-    this.cube = new WebGLCubeRenderTarget(quality === 'low' ? 64 : 128, { type: HalfFloatType, format: RGBAFormat, generateMipmaps: true, minFilter: LinearMipmapLinearFilter });
+    this.cube = new WebGLCubeRenderTarget(128, { type: HalfFloatType, format: RGBAFormat, generateMipmaps: true, minFilter: LinearMipmapLinearFilter });
     this.cubeCam = new CubeCamera(0.1, 10, this.cube);
     this.envMat = new ShaderMaterial({
       vertexShader: 'out vec3 vDir; void main() { vDir = position; gl_Position = projectionMatrix * modelViewMatrix * vec4(position, 1.0); }',
