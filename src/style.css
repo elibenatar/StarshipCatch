@@ -110,7 +110,7 @@ footer { grid-column: 1 / -1; font-size: 13px; color: rgba(255, 255, 255, .62); 
 .sheet p { margin-top: 6px; color: rgba(255, 255, 255, .84); }
 .sheet .row { display: flex; flex-wrap: wrap; gap: 8px; margin-top: 18px; }
 .sheet .controls dl { columns: 2; column-gap: 34px; }
-.sheet .controls { width: auto; padding: 18px 0 0; background: none; }
+.sheet .controls { justify-self: stretch; width: auto; padding: 18px 0 0; background: none; }
 .vol { display: flex; gap: 14px; align-items: center; margin-top: 16px; }
 .vol input { flex: 1; accent-color: #fff; }
 #result:focus { outline: none; }
