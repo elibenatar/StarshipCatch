@@ -239,7 +239,7 @@ export class Hud {
         if (dv > 25) {
           const off = Math.acos(clamp(nose.dot(s.node) / dv, -1, 1)) / DEG;
           if (off > 25) return s.mode === 'node' ? 'Flipping to the boostback heading' : 'Flip around: press 7 to hold the blue boostback marker, or fly it with S';
-          if (!s.ignited) return 'Throttle up with Z or R to light the engines';
+          if (!s.ignited) return 'Throttle up with Z or Shift to light the engines';
           if (s.group < 2 && dv > 120) return 'Press 2 for 13 engines, Z for full throttle';
           return dv < 160 ? 'Ease off with F. Cut with X as the impact point reaches the target' : 'Boostback burn. Watch the impact point come home';
         }
@@ -254,7 +254,7 @@ export class Hud {
     } else {
       if (s.mach > 1.05 && s.alt > 15e3) return Math.abs(p.x - p.aimX) > 1500 || Math.abs(p.z - p.aimZ) > 1500 ? 'W to fly further, S to fall shorter, A and D to bank towards the target' : 'On course. Small corrections keep it there';
       if (!s.ignited) {
-        if (p.burnIn < 9) return p.burnIn > 0.2 ? `Flip in ${p.burnIn.toFixed(1)} s: 3 engines (3), tap R to light them low, then 6 for upright` : 'Flip now: tap R, then 6';
+        if (p.burnIn < 9) return p.burnIn > 0.2 ? `Flip in ${p.burnIn.toFixed(1)} s: 3 engines (3), tap Shift to light them low, then 6 for upright` : 'Flip now: tap Shift, then 6';
         if (Math.abs(s.lift.x + 1) > 0.35 && s.alt < 16e3) return 'Hold A or D to turn the nose west, towards the tower';
         return 'Bellyflop. W and S slide it forwards and back, Q and E sideways. Press . to speed up time';
       }
@@ -269,6 +269,6 @@ export class Hud {
       if (off > 6 && dy < 45) return 'Hold height and slide in between the arms';
       return dy > 25 ? 'Come down slowly over the arms' : 'Let it settle on the rails, under 4 m/s';
     }
-    return 'Balance throttle with R and F, lean with W A S D';
+    return 'Balance throttle with Shift and Ctrl, lean with W A S D';
   }
 }

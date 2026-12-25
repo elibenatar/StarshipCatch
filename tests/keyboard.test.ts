@@ -30,7 +30,7 @@ export function flyByKeys(scenario: VehicleKind, seed: number, wind: WindLevel =
       if (k === 'input') return wanted;
       if (k === 'setMode') return (m: SasMode) => once(0, m, `Digit${MODE_KEYS(scenario).find((x) => x[1] === m)![0]}`);
       if (k === 'setGroup') return (g: number) => once(1, g, `Digit${g}`);
-      if (k === 'ignite') return () => { if (!t.ignited) once(2, 'on', 'KeyR'); };
+      if (k === 'ignite') return () => { if (!t.ignited) once(2, 'on', 'ShiftLeft'); };
       if (k === 'cut') return () => { if (t.ignited) once(2, 'off', 'KeyX'); };
       const v = Reflect.get(t, k, t);
       return typeof v === 'function' ? v.bind(t) : v;
@@ -52,7 +52,7 @@ export function flyByKeys(scenario: VehicleKind, seed: number, wind: WindLevel =
     for (const [v, plus, minus] of [[w.pitch, 'KeyW', 'KeyS'], [w.yaw, 'KeyD', 'KeyA'], [w.roll, 'KeyE', 'KeyQ']] as const) {
       hold(plus, v > 0.03 && f < Math.max(v, 0.12)); hold(minus, v < -0.03 && f < Math.max(-v, 0.12));
     }
-    hold('KeyR', sim.ignited && w.throttle - sim.input.throttle > 0.03); hold('KeyF', sim.ignited && sim.input.throttle - w.throttle > 0.03);
+    hold('ShiftLeft', sim.ignited && w.throttle - sim.input.throttle > 0.03); hold('ControlLeft', sim.ignited && sim.input.throttle - w.throttle > 0.03);
     input.update(DT, sim);
     sim.step();
     watch?.(sim, w);
@@ -97,11 +97,18 @@ describe('throttle as ignition', () => {
     send('keydown', 'KeyZ'); run(1.5); expect(sim.lit).toBe(3); expect(sim.input.throttle).toBe(1);
     send('keydown', 'KeyX'); run(1); expect(sim.lit).toBe(0); expect(sim.input.throttle).toBe(0);
   });
-  it('a tap of R lights at minimum, holding F rests there, and a second F cuts', () => {
+  it('a tap of Shift lights at minimum, holding Ctrl rests there, and a second Ctrl cuts', () => {
     const { sim, run } = rig();
-    send('keydown', 'KeyR'); send('keyup', 'KeyR'); run(1); expect(sim.lit).toBe(3); expect(sim.input.throttle).toBe(0);
-    send('keydown', 'KeyR'); run(0.5); send('keyup', 'KeyR'); expect(sim.input.throttle).toBeGreaterThan(0.2);
-    send('keydown', 'KeyF'); run(3); send('keyup', 'KeyF'); expect(sim.ignited).toBe(true); expect(sim.input.throttle).toBe(0);
-    send('keydown', 'KeyF'); expect(sim.ignited).toBe(false);
+    send('keydown', 'ShiftLeft'); send('keyup', 'ShiftLeft'); run(1); expect(sim.lit).toBe(3); expect(sim.input.throttle).toBe(0);
+    send('keydown', 'ShiftLeft'); run(0.5); send('keyup', 'ShiftLeft'); expect(sim.input.throttle).toBeGreaterThan(0.2);
+    send('keydown', 'ControlLeft'); run(3); send('keyup', 'ControlLeft'); expect(sim.ignited).toBe(true); expect(sim.input.throttle).toBe(0);
+    send('keydown', 'ControlLeft'); expect(sim.ignited).toBe(false);
+  });
+  it('R switches RCS as in KSP, and leaves the engines alone; F and G do nothing', () => {
+    const { sim, run } = rig(), was = sim.rcs;
+    send('keydown', 'KeyR'); expect(sim.rcs).toBe(!was); run(0.5); send('keyup', 'KeyR'); expect(sim.lit).toBe(0);
+    send('keydown', 'KeyR'); send('keyup', 'KeyR'); expect(sim.rcs).toBe(was);
+    for (const k of ['KeyG', 'KeyF']) { send('keydown', k); run(0.5); send('keyup', k); }
+    expect(sim.rcs).toBe(was); expect(sim.lit).toBe(0);
   });
 });

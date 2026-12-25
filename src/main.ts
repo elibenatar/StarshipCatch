@@ -26,8 +26,8 @@ function savedSetup(): Partial<Setup> {
 }
 
 const CONTROLS: [string, string[]][] = [
-  ['Pitch and yaw', ['W', 'A', 'S', 'D']], ['Roll', ['Q', 'E']], ['Throttle up, down', ['R', 'F']], ['Full throttle, cut engines', ['Z', 'X']],
-  ['Engine groups', ['1', '2', '3']], ['SAS modes', ['4', '…', '8']], ['SAS, RCS on or off', ['T', 'G']],
+  ['Pitch and yaw', ['W', 'A', 'S', 'D']], ['Roll', ['Q', 'E']], ['Throttle up, down', ['Shift', 'Ctrl']], ['Full throttle, cut engines', ['Z', 'X']],
+  ['Engine groups', ['1', '2', '3']], ['SAS modes', ['4', '…', '8']], ['SAS, RCS on or off', ['T', 'R']],
   ['Autopilot on or off', ['`']], ['HUD Assist on or off', ['B']], ['Time warp', [',', '.']], ['Change camera, recentre', ['V', 'C']], ['Orbit and zoom', ['Drag', 'Scroll']], ['Pause, restart', ['Esc', 'Backspace']], ['Hide display', ['H']], ['Performance readout', ['F2']],
 ];
 
@@ -109,6 +109,8 @@ class Game {
     this.sound.volume = store.get('volume', 0.7); vol.value = String(this.sound.volume);
     vol.addEventListener('input', () => { this.sound.setVolume(+vol.value); store.set('volume', +vol.value); });
     controlsInto($('controls')); controlsInto($('controls2'));
+    // Ctrl is the throttle and W the stick, and outside full screen a browser takes the two together as "close the tab"
+    addEventListener('beforeunload', (e) => { if (this.state !== 'fly' || this.sim.finished) return; e.preventDefault(); this.action({ type: 'pause' }); });
     document.addEventListener('visibilitychange', () => { if (document.hidden && this.state === 'fly') this.action({ type: 'pause' }); });
   }
 
@@ -118,7 +120,7 @@ class Game {
       else {
         await document.documentElement.requestFullscreen();
         // with the keyboard captured, Ctrl works as KSP's throttle-down without Ctrl+W closing the tab
-        await (navigator as unknown as { keyboard?: { lock?: (k: string[]) => Promise<void> } }).keyboard?.lock?.(['ControlLeft', 'KeyW', 'KeyT', 'KeyN', 'Escape']);
+        await (navigator as unknown as { keyboard?: { lock?: (k: string[]) => Promise<void> } }).keyboard?.lock?.(['ControlLeft', 'ControlRight', 'KeyW', 'KeyT', 'KeyN', 'Escape']);
       }
     } catch { /* refused by the browser or frame */ }
   }

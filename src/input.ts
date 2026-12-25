@@ -7,7 +7,7 @@ export type Action =
 const AXES: Record<string, ['pitch' | 'yaw' | 'roll', number]> = {
   KeyW: ['pitch', 1], KeyS: ['pitch', -1], KeyD: ['yaw', 1], KeyA: ['yaw', -1], KeyE: ['roll', 1], KeyQ: ['roll', -1],
 };
-const UP = ['KeyR', 'ShiftLeft', 'ShiftRight'], DOWN = ['KeyF', 'ControlLeft'];
+const UP = ['ShiftLeft', 'ShiftRight'], DOWN = ['ControlLeft', 'ControlRight'];
 /** SAS modes on the number row, after the three engine groups. */
 export const MODE_KEYS = (kind: 'booster' | 'ship'): [string, SasMode, string][] => [
   ['4', 'hold', 'Hold'], ['5', 'retro', 'Retrograde'], ['6', 'up', 'Upright'],
@@ -30,7 +30,7 @@ export class Input {
     const s = this.sim();
     const c = e.code;
     const tick = c === 'Backquote' || e.key === '`';
-    if (tick || c in AXES || /^(Digit[1-8]|Space|Backspace|ShiftLeft|ShiftRight|ControlLeft|Comma|Period|Key[RFZXTGVCPHB]|Escape)$/.test(c)) e.preventDefault();
+    if (tick || c in AXES || /^(Digit[1-8]|Space|Backspace|ShiftLeft|ShiftRight|ControlLeft|ControlRight|Comma|Period|Key[RFZXTGVCPHB]|Escape)$/.test(c)) e.preventDefault();
     this.down.add(c);
     if (e.repeat) return;
     if (tick && c !== 'Backquote') return this.act({ type: 'autopilot' }); // some layouts move the key
@@ -47,7 +47,7 @@ export class Input {
     }
     if (!s || s.finished) return;
     // touching any flight control hands the vehicle back to the player
-    if (this.onAuto() && (c in AXES || /^(Digit[1-8]|Key[RFZXTG]|Shift(Left|Right)|ControlLeft)$/.test(c))) this.act({ type: 'autopilot' });
+    if (this.onAuto() && (c in AXES || /^(Digit[1-8]|Key[RZXT]|(Shift|Control)(Left|Right))$/.test(c))) this.act({ type: 'autopilot' });
     if (/^Digit[1-3]$/.test(c)) return s.setGroup(+c[5]);
     if (/^Digit[4-8]$/.test(c)) return s.setMode(MODE_KEYS(s.spec.kind)[+c[5] - 4][1]);
     // As in KSP, the throttle is the ignition: opening it lights the engines, closing it shuts them down.
@@ -57,7 +57,7 @@ export class Input {
     // held down it rests at minimum thrust, so a hover is not lost by accident; a fresh press cuts
     if (DOWN.includes(c) && s.ignited && s.input.throttle <= 0.001) return this.cut(s);
     if (c === 'KeyT') return s.toggleSas();
-    if (c === 'KeyG') s.rcs = !s.rcs;
+    if (c === 'KeyR') s.rcs = !s.rcs;
   }
 
   /** Turn held keys into smooth stick and throttle travel. */
