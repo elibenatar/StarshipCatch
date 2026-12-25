@@ -79,8 +79,20 @@ float cloudCover(vec2 xz) {
   vec2 p = xz + uCloudDrift;
   float a = textureLod(tNoise, p / 61000.0, 0.0).r, b = textureLod(tNoise, p / 17000.0 + 0.37, 0.0).g;
   float c = textureLod(tNoise, p / 420000.0 + 0.11, 0.0).r;
+#ifdef ULTRA
+  // swirl the fields into each other and let finer cells chew the edges, so decks fray instead of ending in beads
+  vec2 w = (textureLod(tNoise, p / 93000.0 + 0.71, 0.0).rg - 0.5) * 15000.0;
+  a = textureLod(tNoise, (p + w) / 61000.0, 0.0).r; b = textureLod(tNoise, (p + w * 0.4) / 17000.0 + 0.37, 0.0).g;
+  float d1 = textureLod(tNoise, (p + w * 0.15) / 5200.0 + 0.13, 0.0).b, d2 = textureLod(tNoise, p / 1700.0 + 0.53, 0.0).r;
+  float m = a * 0.44 + b * 0.27 + c * 0.55 + (d1 - 0.5) * 0.10;
+  // looked down on, a deck is really thousands of small cells; from below that detail belongs to the 3D noise instead
+  float over = smoothstep(5000.0, 16000.0, uAlt);
+  if (over > 0.0) { float d3 = textureLod(tNoise, p / 610.0 + 0.23, 0.0).g; m += over * ((d1 - 0.5) * 0.20 + (d2 - 0.5) * 0.30 + (d3 - 0.5) * 0.20 - 0.085); }
+  return smoothstep(1.03 - uCover, mix(1.33, 1.25, over) - uCover, m);
+#else
   float n = a * 0.44 + b * 0.27 + c * 0.55;
   return smoothstep(1.04 - uCover, 1.30 - uCover, n);
+#endif
 }
 float cloudDensity(vec3 p, float h, float lod) {
   float y = (h - C_BOT) / (C_TOP - C_BOT);
@@ -329,6 +341,28 @@ vec3 shadeGround(vec3 rd, float t, vec2 g, vec2 gx, vec2 gy, bool rough) {
 
 /** The full view: marches the air once, dropping clouds and surface in at the right depth. */
 export const SKY_MAIN = /* glsl */ `
+#ifdef ULTRA
+// Stars by brightness class, each a small round disc, over the band of the galaxy with its dust lane.
+vec3 starLayer(vec3 d, float n, float keep, float gain) {
+  vec3 p = d * n, c = floor(p); float h = hash31(c + n);
+  if (h < keep) return vec3(0.0);
+  vec3 o = (vec3(hash31(c + 1.7), hash31(c + 2.9), hash31(c + 4.1)) - 0.5) * 0.7, q = normalize(c + 0.5 + o);
+  float mag = pow((h - keep) / (1.0 - keep), 3.2), a = length(d - q) * n, t = hash31(c + 9.3);
+  vec3 col = t < 0.5 ? mix(vec3(1.0, 0.66, 0.42), vec3(1.0, 0.93, 0.85), t * 2.0) : mix(vec3(1.0, 0.97, 0.95), vec3(0.62, 0.75, 1.0), t * 2.0 - 1.0);
+  return col * smoothstep(0.17, 0.02, a) * (0.10 + mag * 2.4) * gain;
+}
+vec3 stars(vec3 d) {
+  const vec3 G = vec3(0.4838, 0.7446, -0.4600); // pole of the galaxy
+  float lat = dot(d, G); vec3 e1 = normalize(cross(G, vec3(0.0, 1.0, 0.0))), e2 = cross(G, e1); float lon = atan(dot(d, e2), dot(d, e1));
+  vec2 g = vec2(lon * 0.55, lat * 1.6);
+  float n1 = textureLod(tNoise, g * 0.9, 0.0).r, n2 = textureLod(tNoise, g * 3.1 + 0.4, 0.0).g, n3 = textureLod(tNoise, g * vec2(1.4, 5.0) + 0.7, 0.0).b;
+  float core = 0.45 + 0.55 * exp(-pow(abs(lon) * 0.8, 2.0)), band = exp(-pow(lat / (0.13 + 0.07 * core), 2.0)) * core;
+  float dust = smoothstep(0.42, 0.72, n3 * 0.7 + n2 * 0.4) * exp(-pow((lat - 0.015) / 0.055, 2.0));
+  vec3 way = mix(vec3(0.62, 0.72, 1.0), vec3(1.0, 0.82, 0.62), core) * band * (0.35 + 1.1 * n1 * n2 * 2.0) * (1.0 - 0.85 * dust) * 0.0011;
+  float crowd = 1.0 + band * 1.6;
+  return (starLayer(d, 210.0, 0.9945, 0.050) + starLayer(d, 430.0, 1.0 - 0.012 * crowd, 0.013)) + way;
+}
+#else
 vec3 stars(vec3 d) {
   vec3 p = d * 260.0, c = floor(p), f = fract(p) - 0.5;
   float h = hash31(c);
@@ -337,6 +371,7 @@ vec3 stars(vec3 d) {
   float s = smoothstep(0.32, 0.0, length(f - (vec3(hash31(c + 1.0), hash31(c + 2.0), hash31(c + 3.0)) - 0.5) * 0.4));
   return mix(vec3(1.0, 0.8, 0.62), vec3(0.72, 0.84, 1.0), hash31(c + 9.0)) * s * (0.05 + b * 1.4) * 0.05;
 }
+#endif
 // Light and transmittance along the view ray up to tMax. cloud = (premultiplied light, coverage), tc its distance.
 vec3 marchAir(vec3 rd, float muUp, float tMax, int N, float jitter, vec4 cloud, float tc, inout vec3 T) {
   vec2 top = shell(muUp, H_TOP);
@@ -359,7 +394,14 @@ vec3 marchAir(vec3 rd, float muUp, float tMax, int N, float jitter, vec4 cloud, 
     float dr = exp(-h / ${f(ATM.hr)}), dm = exp(-h / ${f(ATM.hm)}) * uHaze, dz = max(0.0, 1.0 - abs(h - 25000.0) / 15000.0);
     vec3 ext = RAY * dr + MIE_E * dm + OZO * dz;
     vec3 sc = RAY * dr * pr + MIE_S * dm * pm;
+#ifdef ULTRA
+    // direct light is cut off under the clouds, which draws shafts through the haze; the horizon keeps a warm Mie skirt
+    float beam = 1.0;
+    if (h < C_BOT && dt < 9000.0) beam = mix(1.0, cloudShadow((uCam + rd * t).xz), 0.85 * smoothstep(C_BOT, 700.0, h));
+    vec3 S = uSunE * (sc * transTo(h, mus) * beam + (RAY * dr + MIE_S * dm) * multiAt(h, mus));
+#else
     vec3 S = uSunE * (sc * transTo(h, mus) + (RAY * dr + MIE_S * dm) * multiAt(h, mus));
+#endif
     vec3 at = exp(-ext * dt);
     L += T * S * (1.0 - at) / max(ext, vec3(1e-9));
     T *= at;

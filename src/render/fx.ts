@@ -11,7 +11,7 @@ function toggle(m: ShaderMaterial, on: boolean) {
   m.needsUpdate = true;
 }
 
-const VOL_VERT = /* glsl */ `
+export const VOL_VERT = /* glsl */ `
 out vec3 vL; out vec3 vW;
 uniform mat4 uToLocal;
 void main() {
@@ -19,7 +19,7 @@ void main() {
   vW = w.xyz; vL = (uToLocal * w).xyz;
   gl_Position = projectionMatrix * viewMatrix * w;
 }`;
-const VOL_HEAD = /* glsl */ `
+export const VOL_HEAD = /* glsl */ `
 precision highp float; precision highp sampler3D;
 in vec3 vL; in vec3 vW; out vec4 oCol;
 uniform sampler2D tDepth; uniform sampler3D tNoise3;

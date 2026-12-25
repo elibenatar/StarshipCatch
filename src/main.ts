@@ -22,7 +22,7 @@ const store = {
 /** Saved menu choices. Graphics levels that no longer exist fall back to the lower of the two. */
 function savedSetup(): Partial<Setup> {
   const s = store.get<Partial<Setup>>('setup', {});
-  return s.quality ? { ...s, quality: s.quality === 'extreme' ? 'extreme' : 'high' } : s;
+  return s.quality ? { ...s, quality: s.quality === 'extreme' || s.quality === 'max' ? s.quality : 'high' } : s;
 }
 
 const CONTROLS: [string, string[]][] = [
@@ -124,7 +124,7 @@ class Game {
 
   private quality() {
     this.pipe.setQuality(this.setup.quality);
-    this.view.setShadow(this.pipe.q.shadow); this.view.setExtreme(this.pipe.extreme); this.cams.dunes = this.pipe.extreme;
+    this.view.setShadow(this.pipe.q.shadow); this.view.setExtreme(this.pipe.extreme); this.view.setUltra(this.pipe.ultra); this.cams.dunes = this.pipe.extreme;
     this.pipe.dynScale = 1;
   }
 

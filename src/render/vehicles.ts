@@ -5,6 +5,8 @@ import { BOOSTER, SHIP, type EngineDef } from '../sim/specs.ts';
 import type { Sim } from '../sim/sim.ts';
 import { clamp, DEG } from '../sim/world.ts';
 
+/** Names the material's counterpart in the Ultra set. */
+const tag = <T extends Material>(m: T, name: string) => { m.userData.hull = name; return m; };
 const mesh = (g: BufferGeometry, m: Material) => { const x = new Mesh(g, m); x.castShadow = x.receiveShadow = true; return x; };
 
 /** Bell profile: throat at y=0, exit at y=-len. */
@@ -26,7 +28,7 @@ class EngineSet {
   private readonly m = new Matrix4(); private readonly q = new Quaternion(); private readonly p = new Vector3(); private readonly one = new Vector3(1, 1, 1);
 
   constructor(private readonly defs: EngineDef[], y: number) {
-    const mat = bellMat();
+    const mat = tag(bellMat(), 'bell');
     for (const vac of [false, true]) {
       const idx = defs.map((d, i) => (d.vac === vac ? i : -1)).filter((i) => i >= 0);
       if (!idx.length) continue;
@@ -100,7 +102,7 @@ export interface VehicleModel {
 
 export function buildBooster(): VehicleModel {
   const root = new Group();
-  const steel = boosterSteel(), dark = structure(new Color(0.05, 0.05, 0.055), 0.6, 0.6), frame = structure(new Color(0.62, 0.62, 0.62), 0.4, 0.9), white = structure(new Color(0.72, 0.73, 0.74), 0.55, 0.3);
+  const steel = tag(boosterSteel(), 'booster'), dark = structure(new Color(0.05, 0.05, 0.055), 0.6, 0.6), frame = structure(new Color(0.62, 0.62, 0.62), 0.4, 0.9), white = structure(new Color(0.72, 0.73, 0.74), 0.55, 0.3);
   const R = BOOSTER.radius;
   // tank wall, forward dome visible through the hot-stage truss
   root.add(mesh(lathe([[R - 0.3, 5.5], [R, 5.55], [R, 68.2], [R - 0.12, 68.35]], 160), steel));
@@ -147,7 +149,7 @@ export function buildBooster(): VehicleModel {
   root.add(mesh(ch.build(), steel));
 
   // three grid fins in a T, with the catch lugs beneath the two that face the arms
-  const finG = gridFin(), fm = finMat(), fy = BOOSTER.catchY + 1.65;
+  const finG = gridFin(), fm = tag(finMat(), 'fin'), fy = BOOSTER.catchY + 1.65;
   const fins = [Math.PI / 2, -Math.PI / 2, 0].map((a) => {
     const hold = new Group(); hold.rotation.y = a - Math.PI / 2; hold.position.set(0, fy, 0);
     const f = mesh(finG, fm); f.position.x = R + 0.35; hold.add(f); root.add(hold);
@@ -203,7 +205,7 @@ const noseR = (y: number) => {
 
 export function buildShip(): VehicleModel {
   const root = new Group();
-  const hull = shipHull(), dark = structure(new Color(0.12, 0.12, 0.125), 0.6, 0.7), fm = flapMat(), frame = structure(new Color(0.45, 0.44, 0.43), 0.45, 0.95);
+  const hull = tag(shipHull(), 'ship'), dark = structure(new Color(0.12, 0.12, 0.125), 0.6, 0.7), fm = tag(flapMat(), 'flap'), frame = structure(new Color(0.45, 0.44, 0.43), 0.45, 0.95);
   const R = SHIP.radius;
   const prof: [number, number][] = [[R - 0.25, 0], [R, 0.04], [R, 37.6]];
   for (let i = 1; i <= 40; i++) { const y = 37.6 + (SHIP.length - 37.6) * Math.sin(((i / 40) * Math.PI) / 2); prof.push([Math.max(noseR(y), 0.01), y]); }
@@ -225,7 +227,7 @@ export function buildShip(): VehicleModel {
   // tiled fairings that carry the airflow round the lugs
   const fair = new Builder();
   for (const s of [-1, 1]) fair.add(new SphereGeometry(1, 28, 16), new Matrix4().makeScale(0.42, 2.1, 0.7).setPosition(s * (R - 0.06), SHIP.catchY + 0.9, 0.15));
-  root.add(mesh(fair.build(), flapMat(true)));
+  root.add(mesh(fair.build(), tag(flapMat(true), 'tile')));
 
   // flaps hinge along the hull; the group's y axis is the hinge line
   const mk = (poly: [number, number][], t: number) => mesh(plate(poly, t, (u, v, w) => [u, v, w * clamp(1.15 - u * 0.12, 0.35, 1)]), fm);

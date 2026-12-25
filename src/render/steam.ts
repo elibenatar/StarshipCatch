@@ -13,13 +13,14 @@ export class Steam {
   readonly tex: Data3DTexture;
   private readonly bytes = new Uint8Array(NX * NY * NZ);
   private readonly acc = new Float32Array(NX * NY * NZ);
-  private readonly p = new Float32Array(MAX * S);
+  private readonly p: Float32Array;
   private next = 0;
   private due = 0;
   active = false;
   readonly wind = new Vector3();
 
-  constructor() {
+  constructor(private readonly max = MAX) {
+    this.p = new Float32Array(max * S);
     const t = new Data3DTexture(this.bytes, NX, NY, NZ);
     t.format = RedFormat; t.type = UnsignedByteType; t.unpackAlignment = 1;
     t.minFilter = t.magFilter = LinearFilter; t.needsUpdate = true;
@@ -30,7 +31,7 @@ export class Steam {
 
   emit(x: number, y: number, z: number, vx: number, vy: number, vz: number, r: number, grow: number, life: number, dens = 1, lift = 1) {
     this.p.set([x, y, z, vx, vy, vz, r, grow, 0, life, dens, lift], this.next * S);
-    this.next = (this.next + 1) % MAX;
+    this.next = (this.next + 1) % this.max;
     this.active = true;
   }
 

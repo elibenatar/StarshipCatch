@@ -1,6 +1,6 @@
-import { Color, DoubleSide, MeshStandardMaterial, Vector3, type IUniform } from 'three';
+import { Color, DoubleSide, MeshStandardMaterial, Vector3, type IUniform, type WebGLProgramParametersWithUniforms } from 'three';
 
-const NOISE = /* glsl */ `
+export const NOISE = /* glsl */ `
 float sh1(vec3 p) { p = fract(p * vec3(0.1031, 0.1030, 0.0973)); p += dot(p, p.yxz + 33.33); return fract((p.x + p.y) * p.z); }
 float sn3(vec3 p) {
   vec3 i = floor(p), f = fract(p); f = f * f * (3.0 - 2.0 * f);
@@ -18,6 +18,9 @@ interface Patch {
   /** Runs once, before colour: may set colMul, roughAdd, metalMul, glow and bend (object-space normal tilt). */
   body: string;
 }
+
+/** Set while the Ultra tier is on: a last change to every surface shader. Null leaves them exactly as written. */
+export const ultraPatch: { fn: ((s: WebGLProgramParametersWithUniforms) => void) | null } = { fn: null };
 
 /** MeshStandardMaterial with procedural surface code working in the part's own coordinates. */
 export function surface(base: ConstructorParameters<typeof MeshStandardMaterial>[0], p: Patch): MeshStandardMaterial {
@@ -38,8 +41,9 @@ export function surface(base: ConstructorParameters<typeof MeshStandardMaterial>
       .replace('#include <metalnessmap_fragment>', '#include <metalnessmap_fragment>\nmetalnessFactor *= metalMul;')
       .replace('#include <normal_fragment_maps>', '#include <normal_fragment_maps>\nnormal = normalize(normal + normalMatrix * bend);')
       .replace('#include <emissivemap_fragment>', '#include <emissivemap_fragment>\ntotalEmissiveRadiance += glow;');
+    ultraPatch.fn?.(s);
   };
-  m.customProgramCacheKey = () => p.body + (p.head ?? '');
+  m.customProgramCacheKey = () => p.body + (p.head ?? '') + (ultraPatch.fn ? 'ultra' : '');
   return m;
 }
 

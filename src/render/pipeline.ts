@@ -2,18 +2,24 @@ import {
   AdditiveBlending, CubeCamera, CustomBlending, DepthTexture, FloatType, GLSL3, HalfFloatType, LinearFilter, LinearMipmapLinearFilter, Mesh, NearestFilter, NoBlending, OneFactor, OneMinusSrcAlphaFactor,
   NoToneMapping, OrthographicCamera, PerspectiveCamera, PlaneGeometry, PMREMGenerator, RGBAFormat, Scene, ShaderMaterial, SphereGeometry, BackSide,
   Texture, Vector2, Vector3, Vector4, WebGLCubeRenderTarget, WebGLRenderer, WebGLRenderTarget, Matrix4, LinearSRGBColorSpace, PCFShadowMap,
-  type IUniform,
+  ZeroFactor, type IUniform,
 } from 'three';
 import { buildLuts, transmittance, type Luts } from './luts.ts';
 import { GROUND, SKY_COMMON, SKY_MAIN } from './sky.glsl.ts';
 import { STEAM_GLSL, STEAM_MIN, STEAM_SIZE } from './steam.ts';
+import { UltraPost } from './ultra/post.ts';
 import { altitude, clamp, upAt } from '../sim/world.ts';
 
-/** The menu calls these Low Quality and High Quality. The names stay as saved in players' browsers. */
-export type Quality = 'high' | 'extreme';
+/**
+ * The menu calls these Low Quality, High Quality and Ultra. The names stay as saved in players' browsers;
+ * Ultra is 'max' because 'ultra' was an older, lighter level that some browsers still remember.
+ */
+export type Quality = 'high' | 'extreme' | 'max';
 export const QUALITY: Record<Quality, { scale: number; msaa: number; air: number; cloud: number; cloudScale: number; shadow: number; plume: number; particles: number }> = {
   high: { scale: 1, msaa: 4, air: 18, cloud: 40, cloudScale: 0.5, shadow: 4096, plume: 44, particles: 2600 },
   extreme: { scale: 1.25, msaa: 4, air: 32, cloud: 96, cloudScale: 0.6, shadow: 6144, plume: 90, particles: 4000 },
+  // native resolution: temporal anti-aliasing does the supersampling here
+  max: { scale: 1, msaa: 4, air: 36, cloud: 110, cloudScale: 0.7, shadow: 6144, plume: 80, particles: 4000 },
 };
 
 const TRI_VERT = /* glsl */ `
@@ -91,6 +97,9 @@ void deck(vec3 rd, float muUp) {
   float span = t1 - t0, dt = span / float(N);
   float jit = fract(ign(gl_FragCoord.xy) + uFrame * 0.61803399);
   float lod = clamp(log2(max(t0, 1.0) / 14000.0) + log2(max(dt / 60.0, 1.0)) * 0.35, 0.0, 5.0);
+#ifdef ULTRA
+  lod = max(lod - 1.4, 0.0); // accumulation over frames pays for the finer levels
+#endif
   float c = dot(rd, uSun);
   float ph = mix(hg(c, 0.72), hg(c, -0.18), 0.42) + 0.028;
   float T = 1.0, wd = 0.0, ws = 0.0; vec3 L = vec3(0.0);
@@ -105,7 +114,12 @@ void deck(vec3 rd, float muUp) {
     if (d > 0.00002) {
       vec3 lt = marchLight(p, h);
       float y = clamp((h - C_BOT) / (C_TOP - C_BOT), 0.0, 1.0);
+#ifdef ULTRA
+      // brighter crowns, bluer hollows: more relief than the lighter tiers
+      vec3 S = sun * lt * ph * 5.4 * (1.0 - exp(-d * 260.0) * 0.55) + amb * vec3(0.92, 1.0, 1.12) * (0.24 + 0.80 * y);
+#else
       vec3 S = sun * lt * ph * 4.4 * (1.0 - exp(-d * 260.0) * 0.55) + amb * (0.45 + 0.85 * y);
+#endif
       vec3 fl = uFirePos - p; S += uFireCol * 0.08 / (dot(fl, fl) + 4000.0);
       float at = exp(-d * dt * 1.15);
       L += T * S * (1.0 - at); 
@@ -204,6 +218,10 @@ out vec4 oCol;
 uniform sampler2D tMesh, tDepth, tCloud, tCloudD;
 uniform vec2 uNF;
 uniform int uSteps;
+#ifdef ULTRA
+uniform sampler2D tAO;
+float aoAt(vec2 uv) { return textureLod(tAO, uv, 0.0).r; }
+#endif
 void main() {
   vec3 rd = viewRay(vUv);
   float muUp = dot(rd, uUp);
@@ -211,8 +229,14 @@ void main() {
   float jit = fract(ign(gl_FragCoord.xy) + uFrame * 0.61803399);
   vec4 cloud = textureLod(tCloud, vUv, 0.0); float tc = textureLod(tCloudD, vUv, 0.0).r * 1000.0;
   float tg = groundHit(muUp);
+#ifdef ULTRA
+  if (tg > 0.0 && uAlt < -muUp * 4000.0) tg = uAlt / -muUp; // flat is more exact than round this close
+#endif
   vec2 g = surfaceXZ(uCam + rd * max(tg, 0.0));
   vec2 gx = dFdx(g), gy = dFdy(g);
+#ifdef ULTRA
+  gx *= 0.62; gy *= 0.62; // the jitter resolves finer mip levels
+#endif
   vec3 col = vec3(0.0);
   if (mesh.a < 0.998) {
     vec3 T = vec3(1.0);
@@ -226,6 +250,9 @@ void main() {
       float cm = dot(uUp, uSun); vec3 cl = uSunE * (transTo(9000.0, cm) * (hg(dot(rd, uSun), 0.7) * 1.4 + 0.10) + multiAt(9000.0, cm) * 1.6);
       bg = mix(bg, cl, ca);
     }
+#endif
+#ifdef ULTRA
+    if (tg > 0.0 && tg < 2500.0) bg *= mix(1.0, aoAt(vUv), 0.75 * (1.0 - mesh.a));
 #endif
     col = L + T * bg;
   }
@@ -242,9 +269,17 @@ void main() {
       float ft = exp(-cd * tm * 0.55); vec3 fc = cloud.a > 0.05 ? cloud.rgb / cloud.a : uSunE * 0.06; T *= ft; L = L * ft + fc * (1.0 - ft);
     }
 #endif
+#ifdef ULTRA
+    // occlusion belongs to the ambient light: ease it off where the sun is plainly doing the work
+    { float ml = dot(mesh.rgb, vec3(0.2126, 0.7152, 0.0722)) / max(dot(uSunE, vec3(0.333)), 1e-3); mesh.rgb *= mix(1.0, aoAt(vUv), mix(0.92, 0.42, smoothstep(0.01, 0.12, ml))); }
+#endif
     col = col * (1.0 - mesh.a) + mesh.rgb * T + L * mesh.a;
   }
+#ifdef ULTRA
+  oCol = vec4(min(col, vec3(6000.0)), 0.0); // alpha gathers the exhaust's coverage from here
+#else
   oCol = vec4(min(col, vec3(6000.0)), 1.0);
+#endif
 }`;
 
 /** Lays the reduced-size steam over the finished frame, respecting the edges of whatever it passes behind. */
@@ -472,13 +507,23 @@ export class Pipeline {
     this.scene.matrixWorldAutoUpdate = true;
   }
 
-  get extreme() { return this.quality === 'extreme'; }
+  /** The heavier landscape and effects, shared by the top two levels. */
+  get extreme() { return this.quality !== 'high'; }
+  /** The top level, with its own post chain. */
+  get ultra() { return this.quality === 'max'; }
+  post: UltraPost | null = null;
   private setDefines() {
     for (const m of [this.mats.cloud, this.mats.comp, this.mats.final, this.mats.steam, this.envMat]) {
-      if (this.extreme === 'EXTREME' in m.defines) continue;
-      if (this.extreme) m.defines.EXTREME = 1; else delete m.defines.EXTREME;
-      m.needsUpdate = true;
+      for (const [k, on] of [['EXTREME', this.extreme], ['ULTRA', this.ultra]] as const) {
+        if (on === k in m.defines) continue;
+        if (on) m.defines[k] = 1; else delete m.defines[k];
+        m.needsUpdate = true;
+      }
     }
+    // Ultra keeps the exhaust's coverage in the frame's alpha, so the steam must leave it alone
+    Object.assign(this.mats.over, { blendSrcAlpha: this.ultra ? ZeroFactor : null, blendDstAlpha: this.ultra ? OneFactor : null });
+    if (this.ultra) { this.post ??= new UltraPost(this.renderer, this.u, this.fxu.uNF); this.mats.comp.uniforms.tAO = this.post.aoTex; }
+    else if (this.post) { this.post.dispose(); }
   }
 
   private readonly tiles: Record<string, Texture> = {};
@@ -546,6 +591,7 @@ export class Pipeline {
     for (let i = 0; i < 7 && bw > 8 && bh > 8; i++) { bw = Math.max(2, bw >> 1); bh = Math.max(2, bh >> 1); this.bloom.push(new WebGLRenderTarget(bw, bh, o)); }
     this.camera.aspect = w / h;
     this.camera.updateProjectionMatrix();
+    if (this.ultra) this.post!.resize(w, h);
     this.fxu.tDepth.value = depth;
     this.fxu.uRes.value.set(w, h);
     this.reset = true;
@@ -574,6 +620,14 @@ export class Pipeline {
     u.uRight.value.set(e[0], e[1], e[2]); u.uUpV.value.set(e[4], e[5], e[6]); u.uFwd.value.set(-e[8], -e[9], -e[10]);
     const ty = Math.tan((camera.fov * Math.PI) / 360);
     u.uTan.value.set(ty * camera.aspect, ty);
+    const post = this.ultra ? this.post! : null, pe = camera.projectionMatrix.elements, p8 = pe[8], p9 = pe[9];
+    if (post) {
+      // every pass sees the same sub-pixel shift: rasterised ones through the projection, traced ones through the rays
+      if (this.reset) post.cut();
+      const j = post.nextJitter();
+      pe[8] = p8 + j.x; pe[9] = p9 + j.y; camera.projectionMatrixInverse.copy(camera.projectionMatrix).invert();
+      u.uFwd.value.addScaledVector(u.uRight.value, j.x * u.uTan.value.x).addScaledVector(u.uUpV.value, j.y * u.uTan.value.y);
+    }
     u.uCam.value.copy(cam);
     upAt(cam, u.uUp.value);
     u.uAlt.value = Math.max(altitude(cam), 1.5);
@@ -596,6 +650,7 @@ export class Pipeline {
     r.setClearColor(0x000000, 0);
     r.clear(true, true, false);
     r.render(this.scene, camera);
+    post?.occlusion(this.mesh.depthTexture!);
 
     // clouds: noisy half-resolution march, then temporal resolve
     this.mats.cloud.uniforms.uSteps.value = this.q.cloud;
@@ -634,6 +689,15 @@ export class Pipeline {
     r.setRenderTarget(this.hdr);
     r.render(this.fx, camera);
 
+    if (post) {
+      pe[8] = p8; pe[9] = p9; camera.projectionMatrixInverse.copy(camera.projectionMatrix).invert();
+      const g = this.mats.final.uniforms;
+      this.sunGlare(g, mu);
+      post.finish(this.hdr, this.mesh.depthTexture!, camera, cam, origin, this.exposure, this.whiteBalance, g.uSunScr.value, g.uSunTint.value);
+      this.keep(camera, cam);
+      return;
+    }
+
     // bloom
     const d = this.mats.down.uniforms, b = this.bloom;
     let src = this.hdr;
@@ -652,7 +716,11 @@ export class Pipeline {
     fu.uExposure.value = this.exposure; fu.uAspect.value = camera.aspect;
     this.sunGlare(fu, mu);
     this.pass(this.mats.final, null);
+    this.keep(camera, cam);
+  }
 
+  /** Remember this view for the next frame's reprojection. */
+  private keep(camera: PerspectiveCamera, cam: Vector3) {
     const rot = camera.matrixWorldInverse.clone().setPosition(0, 0, 0);
     this.prevVP.multiplyMatrices(camera.projectionMatrix, rot);
     this.prevCam.copy(cam);
