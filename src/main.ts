@@ -12,7 +12,10 @@ import { Sound } from './audio.ts';
 
 const $ = <T extends HTMLElement = HTMLElement>(id: string) => document.getElementById(id) as T;
 type State = 'menu' | 'fly' | 'pause' | 'result';
-interface Setup { scenario: VehicleKind; tod: TimeOfDay; wind: WindLevel; fuel: FuelMargin; quality: Quality; guidance: boolean; assist: boolean }
+/** What the menu offers: the whole flight from the pad, or either landing on its own. */
+type Mission = 'launch' | VehicleKind;
+const craft = (m: Mission): VehicleKind => (m === 'launch' ? 'booster' : m);
+interface Setup { scenario: Mission; tod: TimeOfDay; wind: WindLevel; fuel: FuelMargin; quality: Quality; guidance: boolean; assist: boolean }
 
 const store = {
   get<T>(k: string, d: T): T { try { const v = localStorage.getItem(`starship-catch:${k}`); return v ? (JSON.parse(v) as T) : d; } catch { return d; } },
@@ -27,7 +30,7 @@ function savedSetup(): Partial<Setup> {
 
 const CONTROLS: [string, string[]][] = [
   ['Pitch and yaw', ['W', 'A', 'S', 'D']], ['Roll', ['Q', 'E']], ['Throttle up, down', ['Shift', 'Ctrl']], ['Full throttle, cut engines', ['Z', 'X']],
-  ['Engine groups', ['1', '2', '3']], ['SAS modes', ['4', '…', '8']], ['SAS, RCS on or off', ['T', 'R']],
+  ['Engine groups', ['1', '2', '3']], ['Hot staging', ['Space']], ['SAS modes', ['4', '…', '8']], ['SAS, RCS on or off', ['T', 'R']],
   ['Autopilot on or off', ['`']], ['HUD Assist on or off', ['B']], ['Time warp', [',', '.']], ['Change camera, recentre', ['V', 'C']], ['Orbit and zoom', ['Drag', 'Scroll']], ['Pause, restart', ['Esc', 'Backspace']], ['Hide display', ['H']], ['Performance readout', ['F2']],
 ];
 
@@ -70,7 +73,7 @@ class Game {
     this.input = new Input(() => (this.state === 'fly' ? this.sim : null), (a) => this.action(a), () => this.ap !== null);
     this.hud.onAuto = () => this.action({ type: 'autopilot' }); this.hud.onAssist = () => this.action({ type: 'assist' });
     this.setup = { scenario: 'booster', tod: 'dawn', wind: 'calm', fuel: 'extra', quality: 'high', guidance: true, assist: true, ...savedSetup() };
-    this.sim = Sim.parked(this.setup.scenario);
+    this.sim = this.waiting();
     this.wireMenu();
     addEventListener('keydown', (e) => { if (e.code === 'F2') { e.preventDefault(); const r = $('perf'); r.hidden = !r.hidden; } });
     this.toMenu();
@@ -83,11 +86,11 @@ class Game {
     const apply = (k: keyof Setup) => {
       const f = new FormData(form);
       const before = this.setup;
-      this.setup = { scenario: f.get('scenario') as VehicleKind, tod: f.get('tod') as TimeOfDay, wind: f.get('wind') as WindLevel, fuel: f.get('fuel') as FuelMargin, quality: f.get('quality') as Quality, guidance: f.get('guidance') !== null, assist: f.get('assist') !== null };
+      this.setup = { scenario: f.get('scenario') as Mission, tod: f.get('tod') as TimeOfDay, wind: f.get('wind') as WindLevel, fuel: f.get('fuel') as FuelMargin, quality: f.get('quality') as Quality, guidance: f.get('guidance') !== null, assist: f.get('assist') !== null };
       store.set('setup', this.setup);
       if (k === 'tod') this.view.setTime(this.setup.tod);
       if (k === 'quality') this.quality();
-      if (before.scenario !== this.setup.scenario || k === 'wind') { this.sim = Sim.parked(this.setup.scenario, this.setup.wind); this.view.reset(this.sim); this.pipe.cutHistory(); }
+      if (before.scenario !== this.setup.scenario || k === 'wind') { this.sim = this.waiting(); this.view.reset(this.sim); this.pipe.cutHistory(); }
     };
     for (const [k, v] of Object.entries(this.setup)) {
       const el = form.elements.namedItem(k);
@@ -147,10 +150,16 @@ class Game {
     if (s !== 'fly') this.input.release();
   }
 
+  /** The scene behind the menu: a stack on the pad, or a vehicle back on the arms. */
+  private waiting(): Sim {
+    const m = this.setup.scenario;
+    return m === 'launch' ? new Sim({ scenario: 'booster', launch: true, wind: this.setup.wind }) : Sim.parked(m, this.setup.wind);
+  }
+
   toMenu() {
     void this.setFull(false);
     this.ap = null; this.warp = 1;
-    this.sim = Sim.parked(this.setup.scenario, this.setup.wind);
+    this.sim = this.waiting();
     this.quality(); this.view.setTime(this.setup.tod); this.view.reset(this.sim);
     this.hud.visible = false;
     const best = store.get<Record<string, number>>('best', {});
@@ -162,7 +171,7 @@ class Game {
   begin(demo: boolean, same = false) {
     this.sound.start();
     if (!same) this.seed++;
-    this.sim = new Sim({ scenario: this.setup.scenario, wind: this.setup.wind, fuel: this.setup.fuel, seed: this.seed });
+    this.sim = new Sim({ scenario: craft(this.setup.scenario), launch: this.setup.scenario === 'launch', wind: this.setup.wind, fuel: this.setup.fuel, seed: this.seed });
     this.demo = this.assisted = demo;
     this.ap = demo ? new Autopilot(this.sim) : null;
     this.view.setTime(this.setup.tod); this.view.reset(this.sim);
@@ -279,9 +288,9 @@ class Game {
     box.replaceChildren();
     if (r) {
       $('r-title').textContent = booster ? 'Booster caught' : 'Starship caught';
-      const best = store.get<Record<string, number>>('best', {}), old = best[s.spec.kind] ?? 0;
+      const best = store.get<Record<string, number>>('best', {}), old = best[this.setup.scenario] ?? 0;
       const fresh = !this.assisted && r.total > old;
-      if (fresh) { best[s.spec.kind] = r.total; store.set('best', best); }
+      if (fresh) { best[this.setup.scenario] = r.total; store.set('best', best); }
       $('r-text').textContent = this.assisted ? (this.demo ? 'Flown by the autopilot.' : 'The autopilot flew part of this, so it does not count towards your best.') : fresh && old ? `New best, up from ${old}.` : old && !fresh ? `Your best is ${old}.` : 'First catch on the board.';
       if (this.aided && !this.demo) $('r-text').textContent += ' HUD Assist was on.';
       const t = document.createElement('div'); t.className = 'total'; t.textContent = String(r.total);

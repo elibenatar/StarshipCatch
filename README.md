@@ -30,9 +30,10 @@ There are three graphics levels. High Quality adds a clear winter landscape with
 | Shift, Z | Throttle up, full throttle. Either one lights the engines |
 | Ctrl, X | Throttle down, cut. Ctrl stops at minimum thrust; press it again to cut. In a window, Ctrl+W asks the browser to close the tab, so the game pauses and asks first; full screen, which Fly turns on, avoids this in Chrome and Edge |
 | 1 2 3 | Engine group: 3, 13 or 33 on the booster; 1, 2 or 3 on the ship |
-| 4 5 6 7 8 | SAS: hold, retrograde, upright, boostback or bellyflop, prograde |
+| 4 5 6 7 8 | SAS: hold, retrograde, upright, ascent, boostback or bellyflop, prograde |
 | T, R | SAS on or off, RCS on or off |
 | ` | Autopilot on or off, at any point in the flight. Any flight key also takes control back |
+| Space | Hot staging, when the climb counter reaches zero |
 | B | HUD Assist on or off |
 | , . | Time warp |
 | F2 | Performance readout |
@@ -47,6 +48,7 @@ In bellyflop mode, W and S change angle of attack, A and D bank or turn, Q and E
 
 - `src/sim` is the flight model, with no rendering code: a six-degree-of-freedom rigid body over a round, rotating Earth, the 1976 standard atmosphere, Mach-dependent drag, individual engines, wind, SAS, and contact with the tower arms. `autopilot.ts` flies through the same inputs a player has, and `guide.ts` works out the path and burn counter for HUD Assist.
 - `src/sim/orbit.ts` and `flight.ts` are groundwork for flying to orbit: exact coasting of any length, and several vehicles on one clock sharing one tower. The game does not use them yet.
+- `src/sim/ascent.ts` is the launch: the loaded stack's weight and balance, the climb it should follow, and the loads it can take.
 - `src/render` traces the sky, sea, land and clouds in shaders and draws the vehicles, tower and exhaust on top.
 - `tools/build_terrain.py` rebuilds the terrain textures from public satellite data.
 

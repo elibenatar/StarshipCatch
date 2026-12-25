@@ -1,6 +1,7 @@
 import { Matrix4, Vector3, type PerspectiveCamera } from 'three';
 import type { Sim } from './sim/sim.ts';
 import { TOWER } from './sim/tower.ts';
+import { STACK } from './sim/ascent.ts';
 import { DUNE_CAM, duneHeight } from './render/dunes.ts';
 import { clamp, DEG, lerp, smoothstep, upAt } from './sim/world.ts';
 
@@ -29,6 +30,7 @@ export class Cameras {
   private free: { az: number; el: number } | null = null;
   /** The view as shown, which glides after the above. Headings run on past a full turn, so easing never goes the long way. */
   private vAz = 0; private vEl = 0.2;
+  private tall = 0;
   private zoom = 1; private vZoom = 1; private orbiting = false;
   /** Lowest elevation that keeps the camera above ground. */
   private floor = LOW;
@@ -63,7 +65,7 @@ export class Cameras {
     if (this.name === 'Ship' && !this.shipNear(s)) this.index++;
   }
   /** The view from the departing ship only makes sense until it has gone. */
-  private shipNear(s: Sim) { return s.t < 60 && s.other.pos.distanceTo(s.pos) < 30000; }
+  private shipNear(s: Sim) { return s.stageClock < 60 && s.other.pos.distanceTo(s.pos) < 30000; }
   /** Hand the view back to the camera, which glides to its own framing. */
   recentre() { this.free = null; this.zoom = 1; }
   cut() { this.fresh = true; }
@@ -72,7 +74,7 @@ export class Cameras {
   /** Heading and elevation the chase camera settles to in each phase of flight. */
   private auto(s: Sim): [number, number] {
     const [az, el] = this.plain(s), booster = s.spec.kind === 'booster';
-    if (!this.assist || s.vs > 0 && s.alt > 20e3 || s.outcome !== 'flying') return [az, el];
+    if (!this.assist || !s.separated || s.vs > 0 && s.alt > 20e3 || s.outcome !== 'flying') return [az, el];
     // look down the path in the fall, then ease out to see the arms over the top of the vehicle
     const h = s.pointAt(s.spec.catchY).y - TOWER.railY, fall = clamp(Math.asin(clamp(-s.vs / Math.max(s.speed, 1), 0, 1)) + 9 * DEG, 14 * DEG, 81 * DEG);
     const k = smoothstep(90, 650, h) * smoothstep(12, 60, s.speed), into = booster ? smoothstep(60e3, 40e3, s.alt) : 1;
@@ -80,6 +82,7 @@ export class Cameras {
     return [heading, lerp(el, lerp(38 * DEG, fall, k), into)];
   }
   private plain(s: Sim): [number, number] {
+    if (s.stageClock < 0) return [8 * DEG, lerp(2, 9, smoothstep(300, 9000, s.alt)) * DEG]; // from the south, leaning away to the right
     if (s.spec.kind === 'booster') {
       // side-on for staging and boostback, then from the sea looking in at the tower
       const k = s.vs < 0 || s.alt < 20e3 ? smoothstep(60e3, 30e3, s.alt) : 0;
@@ -96,7 +99,9 @@ export class Cameras {
     if (this.name === 'Ship' && !this.shipNear(s)) { this.index = 0; this.fresh = true; }
     const booster = s.spec.kind === 'booster', name = this.name;
     const up = upAt(s.pos);
-    const mid = s.pointAt(s.spec.length * (booster ? 0.5 : 0.46), new Vector3());
+    // take in the ship as well while it is on top, and close in on the booster as they part
+    const tall = s.stacked ? 1 : 0; this.tall = this.fresh ? tall : this.tall + (tall - this.tall) * (1 - Math.exp(-hand * 0.8));
+    const mid = s.pointAt(lerp(s.spec.length * (booster ? 0.5 : 0.46), STACK.length * 0.5, this.tall), new Vector3());
     let fov = 46;
     let camUp = up.clone();
     const [az0, el0] = this.auto(s);
@@ -120,7 +125,7 @@ export class Cameras {
     }
 
     if (name === 'Chase' || s.outcome === 'crashed') {
-      const az = this.vAz, d = (booster ? 138 : 112) * this.vZoom;
+      const az = this.vAz, d = (booster ? lerp(138, 320, this.tall) : 112) * this.vZoom;
       // near the ground, stop at its surface instead of sinking in
       this.floor = s.alt < 5000 ? Math.max(LOW, Math.asin(clamp((3 - mid.y) / d, -1, 1))) : LOW;
       const el = Math.max(this.vEl, this.floor);
@@ -151,7 +156,7 @@ export class Cameras {
     } else {
       const spot = { Tower: new Vector3(10.6, 148.4, -6.6), Ground: new Vector3(DUNE_CAM.x, this.dunes ? duneHeight(DUNE_CAM.x, DUNE_CAM.z) + 1.9 : 5, DUNE_CAM.z), Drone: new Vector3(128, 152, 138) }[name as 'Tower' | 'Ground' | 'Drone'];
       this.pos.copy(spot);
-      const d = mid.distanceTo(spot), size = s.spec.length;
+      const d = mid.distanceTo(spot), size = lerp(s.spec.length, STACK.length, this.tall);
       fov = clamp((2 * Math.atan((size * (name === 'Tower' ? 1.1 : 1.5)) / 2 / d)) / DEG, 0.35, name === 'Tower' ? 78 : 52);
       if (name === 'Drone' && d < 420) { const k = smoothstep(420, 160, d); mid.lerp(new Vector3(14, 108, 0), k * 0.5); fov = lerp(fov, 46, k); }
       this.look(mid, new Vector3(0, 1, 0), cam, fov * clamp(this.vZoom, 0.35, 2.5), s, dt * 0.4);

@@ -1,5 +1,6 @@
 import { Vector3 } from 'three';
 import { clamp, DEG, groundXZ } from './world.ts';
+import { climbThrottle, reserve, STACK } from './ascent.ts';
 import { TOWER } from './tower.ts';
 import type { Sim } from './sim.ts';
 
@@ -82,6 +83,7 @@ export class Autopilot {
   /** What it is doing, for the display. */
   get status(): string {
     const w: Record<string, string> = {
+      count: 'counting down', ascent: 'climbing', maxq: 'easing through max Q',
       flip: this.s.spec.kind === 'ship' ? 'flipping upright' : 'turning to burn back', boostback: 'boostback burn', coast: 'coasting', glide: 'steering the fall',
       entry: this.s.mach > 1.05 ? 'managing range' : 'bellyflop', landing: this.committed ? 'settling onto the arms' : 'landing burn',
     };
@@ -105,9 +107,21 @@ export class Autopilot {
     if (s.spec.kind === 'booster') this.booster(); else this.ship();
   }
 
+  /** Off the pad, up through the air, and staging with enough left to come home. */
+  private launch() {
+    const s = this.s, I = s.input; I.pitch = I.yaw = I.roll = 0;
+    if (s.mode !== 'node' || !s.sas) s.setMode('node');
+    if (s.held && s.met < -STACK.light - 0.2) { this.phase = 'count'; return; }
+    this.phase = s.dynP > 24e3 ? 'maxq' : 'ascent';
+    if (s.group !== 3) s.setGroup(3);
+    I.throttle = climbThrottle(s.dynP); if (!s.ignited) s.ignite();
+    if (s.prop <= reserve(s)) s.stage();
+  }
+
   private booster() {
     const s = this.s, I = s.input, p = s.pred!;
-    if (!s.separated) return;
+    if (s.stacked) { this.launch(); return; }
+    if (!s.separated) { this.phase = ''; return; }
     const ex = p.x - p.aimX, ez = p.z - p.aimZ;
     const nose = new Vector3(0, 1, 0).applyQuaternion(s.q);
     switch (this.phase) {

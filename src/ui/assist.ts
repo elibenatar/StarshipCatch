@@ -2,7 +2,7 @@ import { Vector3, type PerspectiveCamera } from 'three';
 import type { Sim } from '../sim/sim.ts';
 import { DEG } from '../sim/world.ts';
 import { TOWER } from '../sim/tower.ts';
-import { burnInfo, Guide, pointing, type Gate } from '../sim/guide.ts';
+import { burnInfo, climbRoom, Guide, pointing, type Gate } from '../sim/guide.ts';
 
 const COURSE = '#8fe3b0', DRIFT = '#ffb547', MISS = '#ff7a66', CUE = '#ffb547', CATCH = '#f58bd8', POINT = '#8cc8ff';
 const $ = (id: string) => document.getElementById(id) as HTMLElement;
@@ -41,6 +41,7 @@ export class Assist {
       }
       x.globalAlpha = 1;
     }
+    if (g.stage === 'climb') this.rails(s);
     const aim = pointing(s);
     if (aim && aim.off > 8) this.turn(s, aim.dir, aim.off);
     x.restore();
@@ -95,9 +96,30 @@ export class Assist {
     x.globalAlpha = 1;
   }
 
+  /** The climb is too fast for boxes alone to show the way, so four lines run along the corners of its lane. */
+  private rails(s: Sim) {
+    const x = this.x, L = this.guide.lane, nose = new Vector3(0, 1, 0).applyQuaternion(s.q), from = s.length - s.com + 6, col = this.guide.error < 1 ? COURSE : this.guide.error < 2.2 ? DRIFT : MISS;
+    if (L.length < 2) return;
+    const side = new Vector3(), over = new Vector3(), dir = new Vector3(), p = new Vector3(), lines: Pt[][] = [[], [], [], []];
+    for (let i = 1; i < L.length; i++) {
+      const a = L[i - 1], b = L[i], len = a.p.distanceTo(b.p); if (len < 1) continue;
+      dir.subVectors(b.p, a.p).divideScalar(len); side.set(0, 0, 1).addScaledVector(dir, -dir.z).normalize(); over.crossVectors(side, dir);
+      for (let k = 0, n = Math.ceil(len / 45); k < n; k++) {
+        p.copy(a.p).addScaledVector(dir, (len * k) / n);
+        if (p.clone().sub(s.pos).dot(nose) < from) continue; // starts clear of the nose
+        const h = climbRoom(a.v);
+        [[1, 1], [1, -1], [-1, -1], [-1, 1]].forEach(([u, w], j) => { const q = this.put(p.clone().addScaledVector(side, u * h).addScaledVector(over, w * h)); if (q) lines[j].push(q); });
+      }
+      if (lines[0].length > 50) break;
+    }
+    x.globalAlpha = 0.6;
+    for (const l of lines) if (l.length > 1) this.glow(col, 1.3, () => { x.beginPath(); l.forEach((q, i) => (i ? x.lineTo(q[0], q[1]) : x.moveTo(q[0], q[1]))); });
+    x.globalAlpha = 1;
+  }
+
   /** Clear the overlay where the vehicle stands in front of it. */
   private cutOut(s: Sim) {
-    const x = this.x, a = this.put(s.pointAt(1.5)), b = this.put(s.pointAt(s.spec.length - 3)); if (!a || !b) return;
+    const x = this.x, a = this.put(s.pointAt(1.5)), b = this.put(s.pointAt(s.length - 3)); if (!a || !b) return;
     const f = this.put(s.pos.clone().add(new Vector3().subVectors(s.pos, this.camPos).cross(new Vector3(0, 1, 0)).setLength(s.spec.radius)));
     const c = this.put(s.pos); if (!f || !c) return;
     const r = Math.hypot(f[0] - c[0], f[1] - c[1]);

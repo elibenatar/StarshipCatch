@@ -9,9 +9,9 @@ const AXES: Record<string, ['pitch' | 'yaw' | 'roll', number]> = {
 };
 const UP = ['ShiftLeft', 'ShiftRight'], DOWN = ['ControlLeft', 'ControlRight'];
 /** SAS modes on the number row, after the three engine groups. */
-export const MODE_KEYS = (kind: 'booster' | 'ship'): [string, SasMode, string][] => [
+export const MODE_KEYS = (kind: 'booster' | 'ship', stacked = false): [string, SasMode, string][] => [
   ['4', 'hold', 'Hold'], ['5', 'retro', 'Retrograde'], ['6', 'up', 'Upright'],
-  kind === 'booster' ? ['7', 'node', 'Boostback'] : ['7', 'belly', 'Bellyflop'], ['8', 'pro', 'Prograde'],
+  kind === 'booster' ? ['7', 'node', stacked ? 'Ascent' : 'Boostback'] : ['7', 'belly', 'Bellyflop'], ['8', 'pro', 'Prograde'],
 ];
 
 export class Input {
@@ -47,7 +47,7 @@ export class Input {
     }
     if (!s || s.finished) return;
     // touching any flight control hands the vehicle back to the player
-    if (this.onAuto() && (c in AXES || /^(Digit[1-8]|Key[RZXT]|(Shift|Control)(Left|Right))$/.test(c))) this.act({ type: 'autopilot' });
+    if (this.onAuto() && (c in AXES || /^(Digit[1-8]|Space|Key[RZXT]|(Shift|Control)(Left|Right))$/.test(c))) this.act({ type: 'autopilot' });
     if (/^Digit[1-3]$/.test(c)) return s.setGroup(+c[5]);
     if (/^Digit[4-8]$/.test(c)) return s.setMode(MODE_KEYS(s.spec.kind)[+c[5] - 4][1]);
     // As in KSP, the throttle is the ignition: opening it lights the engines, closing it shuts them down.
@@ -56,6 +56,7 @@ export class Input {
     if (UP.includes(c)) return this.open(s);
     // held down it rests at minimum thrust, so a hover is not lost by accident; a fresh press cuts
     if (DOWN.includes(c) && s.ignited && s.input.throttle <= 0.001) return this.cut(s);
+    if (c === 'Space') return s.stage();
     if (c === 'KeyT') return s.toggleSas();
     if (c === 'KeyR') s.rcs = !s.rcs;
   }

@@ -2,6 +2,7 @@ import { Vector3, type PerspectiveCamera } from 'three';
 import type { Sim } from '../sim/sim.ts';
 import { clamp, DEG, groundXZ } from '../sim/world.ts';
 import { TOWER } from '../sim/tower.ts';
+import { climbAngle, reserve, STACK } from '../sim/ascent.ts';
 import { powerOf, type EngineDef } from '../sim/specs.ts';
 import { MODE_KEYS } from '../input.ts';
 import { drawNavball, fit } from './navball.ts';
@@ -37,6 +38,7 @@ export class Hud {
   private calloutT = 0;
   private slow = 0;
   private modes: [HTMLElement, string][] = [];
+  private stackedUp = false;
   private readonly trail: [number, number][] = [];
 
   build(s: Sim) {
@@ -48,14 +50,15 @@ export class Hud {
       ? [['Speed', 'o-speed', 'text'], ['Altitude', 'o-alt', 'text']]
       : [['Angle of attack', 'aoa', 'text'], ['Mach', 'mach', 'text'], ['Load', 'gload', 'text'], ['Heating', 'heat', 'bar'], ['Heat shield', 'shield', 'bar']];
     const dl = $('second'); dl.replaceChildren();
-    const head = document.createElement('dd'); head.className = 'head'; head.textContent = b ? 'Starship, to orbit' : 'Re-entry'; dl.append(head);
+    const head = document.createElement('dd'); head.className = 'head'; head.id = 'o-head'; head.textContent = !b ? 'Re-entry' : s.stacked ? 'Starship, on top' : 'Starship, to orbit'; dl.append(head);
     for (const [label, id, kind] of rows) {
       const dt = document.createElement('dt'), dd = document.createElement('dd'); dt.textContent = label;
       if (kind === 'bar') { const u = document.createElement('u'), f = document.createElement('s'); f.id = id; u.append(f); dd.append(u); } else dd.id = id;
       dl.append(dt, dd);
     }
+    this.stackedUp = s.stacked;
     const m = $('modes'); m.replaceChildren(); this.modes = [];
-    for (const [k, mode, label] of MODE_KEYS(s.spec.kind)) {
+    for (const [k, mode, label] of MODE_KEYS(s.spec.kind, s.stacked)) {
       const el = document.createElement('button');
       el.type = 'button'; el.tabIndex = -1;
       const kb = document.createElement('kbd'); kb.textContent = k; el.append(kb, label);
@@ -97,8 +100,8 @@ export class Hud {
 
     set('vs', `${s.vs < 0 ? '−' : '+'}${Math.abs(s.vs).toFixed(Math.abs(s.vs) < 20 ? 1 : 0)} m/s`);
     set('hs', `${s.hs.toFixed(s.hs < 20 ? 1 : 0)} m/s`);
-    const T = Math.abs(s.met), hh = Math.floor(T / 3600), mm = Math.floor(T / 60) % 60, ss = Math.floor(T) % 60, p2 = (n: number) => String(n).padStart(2, '0');
-    set('clock', `T+${p2(hh)}:${p2(mm)}:${p2(ss)}`);
+    const T = s.met < 0 ? Math.ceil(-s.met) : s.met, hh = Math.floor(T / 3600), mm = Math.floor(T / 60) % 60, ss = Math.floor(T) % 60, p2 = (n: number) => String(n).padStart(2, '0');
+    set('clock', `T${s.met < 0 ? '−' : '+'}${p2(hh)}:${p2(mm)}:${p2(ss)}`);
     set('warp', warp > 1 ? `${warp}× time` : '');
     $('auto').classList.toggle('on', pilot !== null); $('assist').classList.toggle('on', this.assist);
     this.helper.counter(s, dt, this.assist);
@@ -109,6 +112,7 @@ export class Hud {
     const n = s.spec.groups[s.group - 1].length;
     set('lit', String(s.lit));
     set('twr', ((n * powerOf(s.input.throttle, s.spec.minThrottle) * s.spec.thrustSL) / (s.mass * 9.807)).toFixed(2));
+    if (this.stackedUp !== s.stacked) { this.stackedUp = s.stacked; const e = this.modes.find((m) => m[1] === 'node')?.[0].lastChild; if (e) e.textContent = s.stacked ? 'Ascent' : 'Boostback'; set('o-head', s.stacked ? 'Starship, on top' : 'Starship, to orbit'); }
     for (const [el, m] of this.modes) el.classList.toggle('on', s.sas && s.mode === m);
     $('groups').querySelectorAll('button').forEach((b) => b.classList.toggle('on', +(b.dataset.g ?? 0) === s.group));
     $('sas').classList.toggle('on', s.sas); $('rcs').classList.toggle('on', s.rcs);
@@ -125,7 +129,7 @@ export class Hud {
     }
 
     drawNavball($<HTMLCanvasElement>('ball'), s, this.guidance && booster);
-    const c = s.pointAt(s.spec.catchY), close = Math.hypot(c.x - TOWER.catchX, c.z) < 330 && s.alt < 900;
+    const c = s.pointAt(s.spec.catchY), close = s.separated && Math.hypot(c.x - TOWER.catchX, c.z) < 330 && s.alt < 900;
     if (close) this.arms(s, c, viewAz); else this.impact(s, viewAz);
     this.markers(s, cam, camPos, close);
     this.slow -= dt;
@@ -137,7 +141,7 @@ export class Hud {
   private impact(s: Sim, az: number) {
     const [x, w, h] = fit($<HTMLCanvasElement>('panel')), cx = w / 2 - 8, cy = h / 2, R = Math.min(w, h) / 2 - 14;
     this.dial(x, cx, cy, R + 12);
-    const p = s.pred; if (!p) return;
+    const p = s.pred; if (!p) { this.side(s.held ? 'On the pad' : 'In orbit', s.held ? 'Pad 2, Starbase' : '', '', s.held ? 'Impact point shows after liftoff' : ''); return; }
     const rad = (d: number) => (Math.log10(1 + d / 25) / Math.log10(1 + 4e5 / 25)) * R;
     const sn = Math.sin(az), cs = Math.cos(az);
     const at = (e: number, z: number): [number, number] => {
@@ -153,12 +157,13 @@ export class Hud {
     const g = groundXZ(s.pos), [vx, vy] = at(g.x - p.aimX, g.z - p.aimZ);
     x.strokeStyle = 'rgba(255,255,255,.85)'; x.lineWidth = 1.6; x.beginPath(); x.moveTo(vx, vy - 6); x.lineTo(vx + 5, vy + 4); x.lineTo(vx - 5, vy + 4); x.closePath(); x.stroke();
     // impact point
-    const [ix, iy] = at(ex, ez), col = miss < 60 ? GOOD : miss < 600 ? WARN : BAD;
+    const [ix, iy] = at(ex, ez), col = s.stacked ? '#fff' : miss < 60 ? GOOD : miss < 600 ? WARN : BAD;
     const last = this.trail[this.trail.length - 1];
     if (!last || Math.hypot(last[0] - ix, last[1] - iy) > 2) { this.trail.push([ix, iy]); if (this.trail.length > 40) this.trail.shift(); }
     x.beginPath(); this.trail.forEach(([a, b], i) => (i ? x.lineTo(a, b) : x.moveTo(a, b))); x.strokeStyle = 'rgba(255,255,255,.3)'; x.lineWidth = 1.2; x.stroke();
     x.strokeStyle = col; x.lineWidth = 2.2; x.beginPath(); x.arc(ix, iy, 5.5, 0, 7); x.moveTo(ix - 10, iy); x.lineTo(ix + 10, iy); x.moveTo(ix, iy - 10); x.lineTo(ix, iy + 10); x.stroke();
     x.strokeStyle = '#f58bd8'; x.lineWidth = 2; x.strokeRect(cx - 5, cy - 5, 10, 10);
+    if (s.stacked) { this.side('Impact point', `${fmtDist(miss)} downrange`, '', 'If the engines stopped now'); return; }
     this.side('Impact point', miss < 25 ? 'On target' : `${fmtDist(miss)} ${compass(ex, ez)} of target`, col,
       s.vs < 0 || s.spec.kind === 'ship' ? `Lands in ${Math.round(p.tImpact)} s` : s.node.length() > 3 ? `Boostback ${s.node.length().toFixed(0)} m/s to go` : `Lands in ${Math.round(p.tImpact)} s`);
   }
@@ -218,9 +223,9 @@ export class Hud {
     };
     x.font = '500 13px "Barlow Semi Condensed", sans-serif'; x.textAlign = 'center'; x.shadowColor = 'rgba(0,0,0,.9)'; x.shadowBlur = 4;
     const t = put(TOWER.catchX, TOWER.railY, 0);
-    if (t && t.d > 420) { x.strokeStyle = x.fillStyle = '#f58bd8'; x.lineWidth = 1.8; x.strokeRect(t.x - 7, t.y - 7, 14, 14); x.fillText(`Tower ${fmtDist(t.d)}`, t.x, t.y - 14); }
+    if (t && t.d > 420 && !s.stacked) { x.strokeStyle = x.fillStyle = '#f58bd8'; x.lineWidth = 1.8; x.strokeRect(t.x - 7, t.y - 7, 14, 14); x.fillText(`Tower ${fmtDist(t.d)}`, t.x, t.y - 14); }
     const p = s.pred;
-    if (p && Math.hypot(p.x, p.z) < 60000 && s.alt < 45000 && !close) {
+    if (p && !s.stacked && Math.hypot(p.x, p.z) < 60000 && s.alt < 45000 && !close) {
       const i = put(p.x, 2, p.z);
       if (i) { const miss = Math.hypot(p.x - p.aimX, p.z - p.aimZ); x.strokeStyle = miss < 60 ? GOOD : miss < 600 ? WARN : BAD; x.lineWidth = 2; x.beginPath(); x.arc(i.x, i.y, 9, 0, 7); x.moveTo(i.x - 15, i.y); x.lineTo(i.x + 15, i.y); x.moveTo(i.x, i.y - 15); x.lineTo(i.x, i.y + 15); x.stroke(); }
     }
@@ -228,11 +233,29 @@ export class Hud {
 
   // --- coaching -----------------------------------------------------------------------------------
 
+  private launchHint(s: Sim): string {
+    if (s.held) {
+      if (s.group !== 3) return 'Press 3 for all 33 engines';
+      if (!s.ignited) return s.met > -STACK.light - 0.05 ? 'Press Z to light the engines' : 'Counting down. Press Z at T−3 to light the engines';
+      return s.input.throttle < 0.8 ? 'Full throttle with Z. The clamps let go at zero' : 'Engines building. The clamps let go at zero';
+    }
+    if (!s.ignited) return 'Engines are off. Press Z';
+    if (s.prop <= reserve(s)) return s.alt < STACK.minStage ? 'Keep climbing: too low to stage' : 'Press Space to stage now';
+    if (s.prop <= reserve(s) + 260e3) return 'Get ready to stage: Space when the climb counter reaches zero';
+    if (s.dynP > 0.8 * STACK.maxQ) return 'Too fast for this air. Ease off with Ctrl';
+    if (s.dynP > 26e3) return 'Max Q. Ease the throttle, and keep the nose on the direction of travel';
+    if (s.alt < 400) return s.mode === 'node' ? 'Straight up until clear of the tower' : 'Straight up. Press 7 to follow the climb';
+    if (s.mode === 'node') return 'Following the climb. Take over with 4, then W to lean east';
+    const off = (climbAngle(s.alt) - Math.asin(clamp(s.vs / Math.max(s.speed, 1), -1, 1))) / DEG;
+    return Math.abs(off) < 3 ? 'On the climb. Small taps of W keep it leaning over' : off < 0 ? 'Climbing too steeply. Tap W to lean east' : 'Too flat. Tap S to bring the nose up';
+  }
+
   private hint(s: Sim, close: boolean): string {
     if (s.finished) return '';
     const p = s.pred!, b = s.spec.kind === 'booster';
     const nose = new Vector3(0, 1, 0).applyQuaternion(s.q);
     if (b) {
+      if (s.stacked) return this.launchHint(s);
       if (!s.separated) return 'Hot staging. You have control at separation';
       const dv = s.node.length();
       if (s.alt > 45e3 || (s.vs > 0 && s.alt > 20e3)) {
@@ -241,7 +264,7 @@ export class Hud {
           if (off > 25) return s.mode === 'node' ? 'Flipping to the boostback heading' : 'Flip around: press 7 to hold the blue boostback marker, or fly it with S';
           if (!s.ignited) return 'Throttle up with Z or Shift to light the engines';
           if (s.group < 2 && dv > 120) return 'Press 2 for 13 engines, Z for full throttle';
-          return dv < 160 ? 'Ease off with F. Cut with X as the impact point reaches the target' : 'Boostback burn. Watch the impact point come home';
+          return dv < 160 ? 'Ease off with Ctrl. Cut with X as the impact point reaches the target' : 'Boostback burn. Watch the impact point come home';
         }
         if (s.ignited) return 'Cut the engines with X';
         return s.mode === 'up' || s.mode === 'retro' ? 'Coasting. Press . to speed up time' : 'Press 6 to stand upright for the fall';

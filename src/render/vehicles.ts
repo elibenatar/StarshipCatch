@@ -279,7 +279,7 @@ export function buildShip(): VehicleModel {
     root, engines,
     update(s) {
       const booster = s.spec.kind === 'booster';
-      engines.update(booster ? 0 : s.gimbal.x * SHIP.gimbalMax, booster ? 0 : s.gimbal.z * SHIP.gimbalMax, (i) => (booster ? (s.t > 0.8 ? 1 : 0) : s.engines[i].level));
+      engines.update(booster ? 0 : s.gimbal.x * SHIP.gimbalMax, booster ? 0 : s.gimbal.z * SHIP.gimbalMax, (i) => (booster ? (s.stageClock > 0.8 ? 1 : 0) : s.engines[i].level));
       // flaps lie folded back when upright, spread when broadside; differential folds steer
       const spread = booster ? 0.0 : clamp(1 - Math.abs(s.va.length() < 8 ? 1 : s.va.dot(this.root.userData.nose as Vector3) / s.va.length()) * 1.2, 0, 1);
       fold += (spread - fold) * 0.06;

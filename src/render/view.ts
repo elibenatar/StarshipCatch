@@ -268,7 +268,7 @@ export class View {
   private emitters(s: Sim, dt: number) {
     const P = this.particles;
     // hot-staging fire venting through the truss
-    if (s.spec.kind === 'booster' && !s.separated && s.t > 0.6) { this.acc.stage += dt * (this.ultra ? 300 : 150) * smoothstep(0.6, 1.6, s.t); while (this.acc.stage > 1) { this.acc.stage--; this.stagePuff(s, 0.8); } }
+    if (s.spec.kind === 'booster' && !s.separated && s.stageClock > 0.6) { this.acc.stage += dt * (this.ultra ? 300 : 150) * smoothstep(0.6, 1.6, s.stageClock); while (this.acc.stage > 1) { this.acc.stage--; this.stagePuff(s, 0.8); } }
     // exhaust striking the pad or the sea
     const base = s.pointAt(0, a3), low = base.y;
     const atPad = this.extreme && Math.hypot(base.x - TOWER.catchX, base.z) < 190;
@@ -298,7 +298,7 @@ export class View {
 
   /** Water from the deck and exhaust in the trench: two great billows, one out of each side of the mount. */
   private padSteam(s: Sim, low: number, dt: number) {
-    const k = s.thrust > 0 ? clamp(s.thrust / 8e6, 0.35, 1.7) * smoothstep(420, 120, low) : 0;
+    const k = s.thrust > 0 ? clamp(s.thrust / 8e6, 0.35, s.stacked ? 2.6 : 1.7) * smoothstep(420, 120, low) : 0;
     this.linger = k > 0.05 ? 1 : Math.max(0, this.linger - dt / 6);
     const rate = Math.max(k * 10, this.linger * 3.5);
     this.acc.dust += dt * rate;
@@ -402,9 +402,9 @@ export class View {
     mine.after = this.extreme ? this.after * (0.72 + 0.28 * Math.sin(this.time * 5.1) * Math.sin(this.time * 3.3)) : 0;
     mine.update(lv, nozzle, q1, camRel, press, wrap, steps, gain);
     if (booster) {
-      const o = s.other, k = smoothstep(0.6, 1.9, s.t) * (otherD < 220000 ? 1 : 0);
+      const o = s.other, k = smoothstep(0.6, 1.9, s.stageClock) * (otherD < 220000 ? 1 : 0);
       const at = a2.set(0, 0.2, 0).applyQuaternion(o.q).add(o.pos).sub(O);
-      const early = 1 - smoothstep(HOT_END - 0.3, HOT_END + 1.4, s.t);
+      const early = 1 - smoothstep(HOT_END - 0.3, HOT_END + 1.4, s.stageClock);
       sp.update(SHIP.engines.map(() => k), at, o.q, camRel, 8 + early * 2600, 0, steps, gain * (1 - early * 0.35));
     } else bp.mesh.visible = false;
 
@@ -495,7 +495,7 @@ export class View {
       }
       return true;
     };
-    if (s.outcome !== 'crashed' && !seg(s.pointAt(0, new Vector3()), s.pointAt(s.spec.length, new Vector3()), 4.6)) return false;
+    if (s.outcome !== 'crashed' && !seg(s.pointAt(0, new Vector3()), s.pointAt(s.length, new Vector3()), 4.6)) return false;
     return Math.hypot(cam.x, cam.z) > 3000 || seg(new Vector3(0, 0, 0), new Vector3(0, TOWER.height, 0), 5);
   }
 }

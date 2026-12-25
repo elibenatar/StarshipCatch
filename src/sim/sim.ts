@@ -4,6 +4,7 @@ import {
   type Air, type WindLevel,
 } from './world.ts';
 import { BOOSTER, boosterCdA, finEff, FUEL, powerOf, SHIP, shipCdA, type FuelMargin, type VehicleKind, type VehicleSpec } from './specs.ts';
+import { climbDir, SHIP_LOADED, STACK, stackBalance, stackCdA } from './ascent.ts';
 import { PAD1, Tower, TOWER } from './tower.ts';
 import { predict, type Prediction } from './predict.ts';
 import { coast, fromInertial, orbit, spin, state, timeToDescend, toInertial, type Orbit } from './orbit.ts';
@@ -13,7 +14,7 @@ export type SasMode = 'hold' | 'node' | 'pro' | 'retro' | 'up' | 'belly';
 export type Outcome = 'flying' | 'caught' | 'crashed' | 'splashdown';
 export type SimEvent =
   | { type: 'callout'; text: string }
-  | { type: 'separation' } | { type: 'ignition'; n: number } | { type: 'shutdown' }
+  | { type: 'separation' } | { type: 'liftoff' } | { type: 'ignition'; n: number } | { type: 'shutdown' }
   | { type: 'arms'; closing: boolean } | { type: 'contact'; v: number }
   | { type: 'caught' } | { type: 'crash'; reason: string; water: boolean; pos: Vector3; vel: Vector3 }
   | { type: 'splash'; pos: Vector3 };
@@ -32,6 +33,8 @@ export interface EngineState { level: number; on: boolean; delay: number }
 export interface Start { met: number; pos: Vector3; vel: Vector3; q: Quaternion; w?: Vector3; prop: number; propStart?: number }
 export interface SimOptions {
   scenario: VehicleKind; wind?: WindLevel; seed?: number; fuel?: FuelMargin;
+  /** Begin on the pad, stacked under a ship. The scenario is then the booster's. */
+  launch?: boolean;
   /** Begin from here instead of the scenario's usual opening. */
   from?: Start;
 }
@@ -60,7 +63,7 @@ export class Sim {
   readonly q = new Quaternion();
   readonly w = new Vector3();
   prop: number;
-  readonly propStart: number;
+  propStart: number;
   readonly fuel: FuelMargin;
   readonly engines: EngineState[];
 
@@ -85,6 +88,13 @@ export class Sim {
   endT = 0;
   events: SimEvent[] = [];
   separated = true;
+  /** Flying as one with the ship, under the player's control. */
+  stacked = false;
+  /** Clamped to the launch mount. */
+  held = false;
+  private hotAt = -1;
+  private balance = stackBalance(0);
+  private qPeak = 0;
   report: CatchReport | null = null;
   crashReason = '';
 
@@ -130,6 +140,14 @@ export class Sim {
       const f = opts.from;
       this.met = f.met; this.prop = f.prop; this.pos.copy(f.pos); this.vel.copy(f.vel); this.q.copy(f.q); if (f.w) this.w.copy(f.w);
       this.target.copy(this.q); this.latched = true;
+    } else if (opts.launch) {
+      this.met = -STACK.count; this.prop = STACK.boosterProp; this.separated = false; this.stacked = this.held = true;
+      this.balance = stackBalance(this.prop);
+      // belly to the east, the way it will lean, which also turns the catch pins to face the arms
+      this.q.setFromRotationMatrix(m1.makeBasis(v1.set(0, 0, -1), v2.set(0, 1, 0), v3.set(1, 0, 0)));
+      this.target.copy(this.q); this.latched = true; this.group = 3; this.mode = 'node'; this.input.throttle = 0;
+      this.pos.set(STACK.padX, STACK.padY + this.com, 0);
+      this.other.mass = SHIP_LOADED; this.followStack();
     } else if (opts.scenario === 'booster') {
       this.met = 144; this.prop = FUEL[this.fuel][opts.scenario]; this.separated = false;
       const gamma = 31 * DEG;
@@ -194,9 +212,13 @@ export class Sim {
     this.q.setFromRotationMatrix(m1.makeBasis(x, y, z));
   }
 
-  get mass() { return this.spec.dryMass + this.prop; }
+  get mass() { return this.stacked ? this.balance.m : this.spec.dryMass + this.prop; }
   /** Height of the centre of mass above the engine plane. */
-  get com() { return (this.spec.dryMass * this.spec.dryCom + this.prop * this.spec.propCom) / this.mass; }
+  get com() { return this.stacked ? this.balance.h : (this.spec.dryMass * this.spec.dryCom + this.prop * this.spec.propCom) / this.mass; }
+  /** From the engine plane to the tip of whatever is flying. */
+  get length() { return this.stacked ? STACK.length : this.spec.length; }
+  /** Seconds since hot staging began, negative before it. */
+  get stageClock() { return !this.opts.launch ? this.t : this.hotAt < 0 ? -1 : this.t - this.hotAt; }
   /** World position of the point h metres up the axis from the engine plane. */
   pointAt(h: number, out = new Vector3()): Vector3 {
     return out.set(0, h - this.com, 0).applyQuaternion(this.q).add(this.pos);
@@ -251,16 +273,29 @@ export class Sim {
     if (this.ignited) this.applyGroup();
   }
   ignite() {
-    if (this.ignited || this.finished || !this.separated || this.prop <= 0 || this.bothT > 0.2) return;
+    if (this.ignited || this.finished || !(this.separated || this.stacked) || this.prop <= 0 || this.bothT > 0.2) return;
     this.ignited = true;
     this.applyGroup();
     this.events.push({ type: 'ignition', n: this.spec.groups[this.group - 1].length });
   }
   cut() {
-    if (!this.ignited || !this.separated) return;
+    if (!this.ignited || !(this.separated || this.stacked)) return;
     this.ignited = false;
     for (const e of this.engines) e.on = false;
     this.events.push({ type: 'shutdown' });
+  }
+  /** Shut down all but three engines, light the ship's, and part. */
+  stage() {
+    if (!this.stacked || this.held || this.finished) return;
+    if (this.alt < STACK.minStage) { this.say(`Too low to stage. Climb past ${STACK.minStage / 1000} km`); return; }
+    // the balance point moves down to the booster's own; the hull itself stays where it is
+    const base = this.pointAt(0, new Vector3());
+    this.hotAt = this.t; this.stacked = false; this.propStart = this.prop;
+    this.pos.copy(base).add(v1.set(0, this.com, 0).applyQuaternion(this.q)); this.w.set(0, 0, 0);
+    this.gimbal.set(0, 0, 0); this.surf.set(0, 0, 0); this.jets.set(0, 0, 0);
+    this.group = 1; this.input.throttle = 0.2; if (this.prop > 0) { this.ignited = true; this.applyGroup(); }
+    this.mode = 'hold'; this.sas = true; this.target.copy(this.q); this.latched = true; this.xRef.copy(X).applyQuaternion(this.q);
+    this.predAt = 0; this.say('Main engine cutoff');
   }
   private applyGroup() {
     const on = new Set(this.spec.groups[this.group - 1]);
@@ -306,6 +341,7 @@ export class Sim {
     }
     const n = new Vector3();
     if (this.mode === 'up') n.copy(this.up);
+    else if (this.mode === 'node' && this.stacked) climbDir(this.pos, this.vel, this.va, this.alt, this.dynP, n);
     else if (this.mode === 'node' && this.node.lengthSq() > 1) n.copy(this.node).normalize();
     else if (this.mode === 'pro') this.travel(n);
     else this.travel(n).negate();
@@ -339,7 +375,8 @@ export class Sim {
     const sg = Math.sin(s.gimbalMax);
     gim.set(T * sg * this.com, this.lit > 1 ? Tr * sg * 0.5 : 0, T * sg * this.com);
     const q = this.dynP;
-    if (s.kind === 'booster') {
+    if (this.stacked) sur.set(0, 0, 0); // the fins trail edge on
+    else if (s.kind === 'booster') {
       // three fins near the top; only useful with air coming at them engines-first
       const face = clamp(-v4.copy(Y).applyQuaternion(this.q).dot(this.speedAir > 5 ? v3.copy(this.va).normalize() : v3.set(0, 0, 0)), 0, 1);
       const k = q * finEff(this.mach) * face;
@@ -356,6 +393,7 @@ export class Sim {
 
   private inertia(out: Vector3) {
     const m = this.mass;
+    if (this.stacked) return out.set(this.balance.across, this.balance.along, this.balance.across);
     if (this.spec.kind === 'booster') {
       const p = this.spec.dryMass * 440 + this.prop * 210;
       return out.set(p, m * 17, p);
@@ -462,7 +500,8 @@ export class Sim {
     this.t += dt; this.met += dt;
     if (this.outcome === 'crashed' || this.outcome === 'splashdown') { this.stepOther(dt); this.updateTower(dt); return; }
     this.refresh();
-    if (!this.separated) { this.stepStack(dt); return; }
+    if (this.stacked) { this.balance = stackBalance(this.prop); if (this.held) { this.stepPad(dt); return; } }
+    else if (!this.separated) { this.stepStack(dt); return; }
 
     this.control(dt);
     const s = this.spec, m = this.mass;
@@ -485,7 +524,15 @@ export class Sim {
     const vb = v1.copy(this.va).applyQuaternion(q1.copy(this.q).invert());
     const V = Math.max(vb.length(), 0.01), rho = this.air.rho, qd = this.dynP;
     const lat = Math.hypot(vb.x, vb.z);
-    if (s.kind === 'booster') {
+    if (this.stacked) {
+      const sa = lat / V, ca = Math.abs(vb.y) / V;
+      F.y -= Math.sign(vb.y) * qd * stackCdA(this.mach) * ca * ca;
+      if (lat > 0.01) {
+        const N = qd * (s.radius * s.radius * Math.PI * 2.4 * sa * ca + 640 * sa * sa), nx = (-vb.x / lat) * N, nz = (-vb.z / lat) * N, arm = 80 - h;
+        F.x += nx; F.z += nz; M.x += arm * nz; M.z -= arm * nx; // the air pushes on the ship's end, so the engines must hold it straight
+      }
+      const damp = 0.5 * rho * V * 9e5; M.x -= damp * this.w.x; M.z -= damp * this.w.z; M.y -= 0.5 * rho * V * 1.2e4 * this.w.y;
+    } else if (s.kind === 'booster') {
       const sa = lat / V, ca = Math.abs(vb.y) / V;
       const first = vb.y < 0 ? boosterCdA(this.mach) : 60;
       // supersonic retropropulsion shields the base, so drag drops as thrust rises
@@ -534,7 +581,7 @@ export class Sim {
     const wl = w.length();
     if (wl > 1e-9) this.q.multiply(q1.setFromAxisAngle(v1.copy(w).divideScalar(wl), wl * dt)).normalize();
 
-    this.stepOther(dt);
+    if (this.stacked) this.followStack(); else this.stepOther(dt);
     this.updateTower(dt);
     this.updateGuidance();
     this.limits(dt);
@@ -542,11 +589,30 @@ export class Sim {
     this.callouts();
   }
 
+  /** The ship rides on the booster's nose. */
+  private followStack() {
+    const o = this.other;
+    o.pos.copy(this.pointAt(BOOSTER.length)); o.vel.copy(this.vel); o.q.copy(this.q); o.speed = this.speed; o.alt = this.alt;
+  }
+
+  /** On the mount: the count runs, waits for the engines, and lets go once they can lift the weight. */
+  private stepPad(dt: number) {
+    const T = this.stepEngines(dt); this.thrust = T; this.gLoad = 1;
+    if (this.met > -STACK.light && !this.ignited) { this.met = -STACK.light; this.once('wait', () => this.say('Holding at T minus 3. Ready for ignition')); }
+    else if (this.met > -10) this.once('ten', () => this.say('Ten seconds'));
+    if (this.met >= 0) {
+      if (T > this.mass * 9.80665 * 1.05) { this.held = false; this.met = 0; this.events.push({ type: 'liftoff' }); this.say('Liftoff'); }
+      else { this.met = 0; this.once('weak', () => this.say('Clamps holding. Full throttle to lift off')); }
+    }
+    this.balance = stackBalance(this.prop); this.pos.set(STACK.padX, STACK.padY + this.com, 0); this.vel.set(0, 0, 0); this.w.set(0, 0, 0);
+    this.refresh(); this.followStack(); this.updateTower(dt); this.updateGuidance();
+  }
+
   /** Hot staging: both stages burning, still latched together. */
   private stepStack(dt: number) {
     const T = this.stepEngines(dt);
     this.thrust = T;
-    const shipT = 14.5e6 * smoothstep(0.7, 2.2, this.t);
+    const clock = this.stageClock, shipT = 14.5e6 * smoothstep(0.7, 2.2, clock);
     const axis = v1.copy(Y).applyQuaternion(this.q);
     const a = (T + shipT) / (this.mass + this.other.mass);
     fieldAccel(this.pos, this.vel, this.acc).addScaledVector(axis, a);
@@ -557,7 +623,7 @@ export class Sim {
     this.other.vel.copy(this.vel);
     this.other.speed = this.speed; this.other.alt = this.alt;
     this.once('hs', () => this.say('Hot staging: ship engines igniting'));
-    if (this.t >= HOT_STAGE) {
+    if (clock >= HOT_STAGE) {
       this.separated = true;
       this.vel.addScaledVector(axis, -2.2); // exhaust pushes the booster back
       this.other.vel.addScaledVector(axis, 1.2);
@@ -661,7 +727,7 @@ export class Sim {
     // bumpers: the point of the hull axis level with the arms
     const base = this.pointAt(0, new Vector3());
     const along = (railY - base.y) / Math.max(axis.y, 0.2);
-    if (along > 0 && along < s.length) {
+    if (along > 0 && along < this.length) {
       const c = new Vector3().copy(base).addScaledVector(axis, along);
       if (c.x > TOWER.hingeX - 1 && c.x < TOWER.hingeX + TOWER.armLength + 1) {
         const vc = new Vector3().copy(c).sub(this.pos);
@@ -731,9 +797,11 @@ export class Sim {
     if (this.finished) return;
     if (this.t < this.predAt) return;
     this.predAt = this.t + (this.alt < 3000 ? 0.1 : 0.2);
+    if (this.held) { this.pred = null; this.node.set(0, 1, 0); return; }
     if (this.orbiting) { this.pred = null; this.node.set(0, 0, 0); return; }
     const pr = this.pred = predict(this);
-    if (this.spec.kind === 'booster' && this.alt > 20000) {
+    if (this.stacked) climbDir(this.pos, this.vel, this.va, this.alt, this.dynP, this.node).multiplyScalar(100);
+    else if (this.spec.kind === 'booster' && this.alt > 20000) {
       // horizontal velocity change that moves the impact point onto the aim point
       const g = groundXZ(this.pos);
       const T = Math.max(20, pr.tImpact * 0.93);
@@ -754,7 +822,11 @@ export class Sim {
     if (this.finished) return;
     const vb = v1.copy(this.va).applyQuaternion(q1.copy(this.q).invert());
     const V = Math.max(vb.length(), 1);
-    if (this.spec.kind === 'booster') {
+    if (this.stacked) {
+      const load = this.dynP * Math.asin(clamp(Math.hypot(vb.x, vb.z) / V, 0, 1)), over = load > STACK.maxLoad || this.dynP > STACK.maxQ;
+      this.loadTime = clamp(this.loadTime + (over ? dt : -dt), 0, 2);
+      if (this.loadTime > 1) this.crash(this.dynP > STACK.maxQ ? 'Broke up: too fast in thick air' : 'Broke up: too far off the wind in thick air');
+    } else if (this.spec.kind === 'booster') {
       const load = (this.dynP * Math.hypot(vb.x, vb.z)) / V;
       this.loadTime = clamp(this.loadTime + (load > 62e3 ? dt : -dt), 0, 2);
       if (this.loadTime > 0.7) this.crash('Broke up: too far off-axis at high speed');
@@ -786,7 +858,7 @@ export class Sim {
     const g = groundXZ(this.pos);
     let low = Infinity;
     for (let i = 0; i <= 14; i++) {
-      this.pointAt((s.length * i) / 14, p);
+      this.pointAt((this.length * i) / 14, p);
       low = Math.min(low, altitude(p) - (i === 0 || i === 14 ? Math.sin(this.tilt) * s.radius : 0));
       for (const b of [{ x: 0, z: 0, half: TOWER.half, height: TOWER.height }, PAD1]) {
         const dx = Math.max(Math.abs(p.x - b.x) - b.half, 0), dz = Math.max(Math.abs(p.z - b.z) - b.half, 0);
@@ -818,6 +890,14 @@ export class Sim {
   private callouts() {
     if (this.finished) return;
     const b = this.spec.kind === 'booster';
+    if (this.stacked) {
+      if (this.pointAt(0, v1).y > TOWER.height) this.once('clear', () => this.say('Tower clear'));
+      if (this.mach > 1) this.once('sonic', () => this.say('Supersonic'));
+      this.qPeak = Math.max(this.qPeak, this.dynP);
+      if (this.qPeak > 15e3 && this.dynP < this.qPeak * 0.94 && this.mach > 1.1) this.once('maxq', () => this.say('Through max Q'));
+      if (this.prop <= FUEL[this.fuel].booster + 250e3) this.once('standby', () => this.say('Stand by for hot staging'));
+      return;
+    }
     if (b) {
       if (this.vs < 0) this.once('apo', () => this.say(`Apogee, ${(this.alt / 1000).toFixed(0)} km`));
       if (this.vs < 0 && this.alt < 40e3) this.once('fins', () => this.say('Grid fins have authority'));

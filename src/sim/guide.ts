@@ -3,6 +3,7 @@ import { clamp, DEG, groundXZ, lerp } from './world.ts';
 import { powerOf } from './specs.ts';
 import { TOWER } from './tower.ts';
 import { approachSpeed, driftHold, groupFor, settleSpeed, thrustFor, waitHeight } from './autopilot.ts';
+import { climbAngle, climbThrottle, foresee, reserve, STACK, type Climb } from './ascent.ts';
 import type { Sim } from './sim.ts';
 
 /** One box of the path. */
@@ -14,12 +15,14 @@ export interface BurnInfo {
   tone: 'calm' | 'warn' | 'now' | 'good';
   left: string; right: string; note: string;
 }
-type Stage = 'off' | 'entry' | 'fall' | 'land' | 'hover';
+type Stage = 'off' | 'climb' | 'entry' | 'fall' | 'land' | 'hover';
 interface Point { p: Vector3; v: number; cue?: Gate['cue'] }
 
 const kmh = (v: number) => { const k = v * 3.6; return `${(Math.round(k / (k > 200 ? 10 : 5)) * (k > 200 ? 10 : 5)).toLocaleString('en-US')} km/h`; };
 const tmp = new Vector3(), nose = new Vector3();
 
+/** Half the width of the climb's lane at a speed. */
+export const climbRoom = (v: number) => 22 + v * 0.02;
 /** How far the pins are above the rails. */
 const pinsAbove = (s: Sim) => s.pointAt(s.spec.catchY, tmp).y - TOWER.railY;
 /** Centre of mass when hanging on the arms. */
@@ -37,7 +40,7 @@ export class Guide {
   stage: Stage = 'off';
   /** 0 on course, 1 at the edge of the box, 2 and more is a miss in the making. */
   error = 0;
-  private lane: Point[] = [];
+  lane: Point[] = [];
   private laidAt = -1e9;
 
   reset() { this.gates = []; this.lane = []; this.stage = 'off'; this.error = 0; this.laidAt = -1e9; }
@@ -46,7 +49,7 @@ export class Guide {
     const stage = this.stageOf(s);
     if (stage === 'off') { if (this.stage !== 'off') this.reset(); return; }
     const off = this.offLane(s), room = this.gates[0]?.half ?? 20, age = s.t - this.laidAt;
-    const stale = stage === 'entry' ? age > 8 || off > room * 2
+    const stale = stage === 'climb' ? age > 6 || off > room : stage === 'entry' ? age > 8 || off > room * 2
       : stage === 'fall' ? age > 5 || off > room
       : stage === 'land' ? off > room * 1.3 && age > 1.5 : off > 13 && age > 1.5;
     if (stage !== this.stage || stale || age < 0 || (!this.gates.length && age > 1)) {
@@ -59,6 +62,7 @@ export class Guide {
   }
 
   private stageOf(s: Sim): Stage {
+    if (s.stacked && !s.held && !s.finished) return s.prop > reserve(s) + 60e3 ? 'climb' : 'off';
     if (!s.separated || s.finished || !s.pred || outbound(s)) return 'off';
     if (s.spec.kind === 'ship' && s.mach > 1.05 && s.alt > 15e3) return 'entry';
     const c = caughtAt(s), near = Math.hypot(s.pos.x - c.x, s.pos.z) < 170 && Math.abs(s.pos.y - c.y) < 90;
@@ -78,6 +82,7 @@ export class Guide {
   }
 
   private judge(s: Sim, off: number): number {
+    if (this.stage === 'climb') return s.speed < 60 ? 0 : Math.max(off / climbRoom(s.speed), Math.abs(climbAngle(s.alt) - Math.asin(clamp(s.vs / s.speed, -1, 1))) / (4.5 * DEG));
     const p = s.pred!, miss = Math.hypot(p.x - p.aimX, p.z - p.aimZ);
     if (this.stage === 'entry') { const g = groundXZ(s.pos); return miss / Math.max(1500, Math.hypot(g.x - p.aimX, g.z) * 0.05); }
     if (this.stage === 'fall') return miss / Math.max(45, s.alt * 0.022);
@@ -92,7 +97,8 @@ export class Guide {
   private lay(s: Sim, lead: number) {
     this.laidAt = s.t;
     this.lane = [{ p: s.pos.clone(), v: s.speed }];
-    if (this.stage === 'hover') this.layHover(s);
+    if (this.stage === 'climb') for (const a of foresee(s).path) this.lane.push({ p: a.p, v: a.v });
+    else if (this.stage === 'hover') this.layHover(s);
     else if (this.stage === 'land') this.layBraking(s, s.pos, s.vel);
     else this.layFall(s);
     this.placeGates(s, lead);
@@ -157,6 +163,7 @@ export class Guide {
       const dir = b.p.clone().sub(a.p).divideScalar(len);
       const flat = Math.abs(dir.y) < 0.5;
       const size = (v: number) => {
+        if (this.stage === 'climb') { return { gap: Math.max(110, v * 1.2), half: climbRoom(v) }; }
         // boxes come at an even beat, so they sit further apart the faster the vehicle goes
         const beat = v > 1500 ? 4.5 : v > 500 && ship ? 2.5 : 0.75, gap = Math.max(hover || (flat && v < 12) ? 9 : 26, v * beat);
         const half = v > 1500 ? gap * 0.075 : Math.max(ship && v > 40 ? 34 : flat && v < 12 ? 9 : 14, Math.min(gap * 0.15, ship ? 160 : 90));
@@ -208,8 +215,31 @@ function brakingTime(s: Sim, height: number): number {
 
 const plural = (n: number) => (n === 1 ? '1 engine' : `${n} engines`);
 
+let seen: Climb = { path: [], stageIn: 0 }, seenAt = -1, seenBy: Sim | null = null;
+/** Seconds until staging, worked out afresh a few times a second. */
+function stageIn(s: Sim): number {
+  if (seenBy !== s || s.t - seenAt > 0.5 || s.t < seenAt) { seen = foresee(s); seenAt = s.t; seenBy = s; }
+  return Math.max(0, seen.stageIn - (s.t - seenAt));
+}
+
+function launchInfo(s: Sim): BurnInfo {
+  if (s.held) {
+    const T = Math.max(-s.met, 0), lit = s.ignited;
+    return { title: 'Launch', value: `T−${Math.ceil(T)} s`, fill: clamp(1 - T / STACK.count, 0, 1), tone: T <= STACK.light + 0.05 ? (lit ? 'good' : 'now') : 'calm', left: s.group === 3 ? 'All 33 engines' : 'Press 3 for 33 engines', right: lit ? `${s.lit} lit` : '', note: lit ? (s.input.throttle > 0.8 ? 'Clamps release at zero' : 'Press Z for full throttle') : T <= STACK.light + 0.05 ? 'Light with Z' : 'Ignition at T−3, with Z' };
+  }
+  const t = stageIn(s), spare = s.prop - reserve(s), q = s.dynP / STACK.maxQ, want = powerOf(climbThrottle(s.dynP), s.spec.minThrottle), now = powerOf(s.input.throttle, s.spec.minThrottle);
+  const low = s.alt < STACK.minStage;
+  if (spare <= 0) return { title: 'Hot staging', value: low ? 'Too low' : 'Now', fill: 0, tone: 'now', left: low ? `Climb to ${STACK.minStage / 1000} km` : 'Press Space', right: '', note: 'Burning into the fuel for the way home' };
+  return {
+    title: t < 10 ? 'Hot staging' : 'Climb', value: t < 10 ? `in ${t.toFixed(1)} s` : `${Math.round(t)} s to staging`, fill: clamp(spare / (STACK.boosterProp - reserve(s)), 0, 1),
+    tone: t < 10 || q > 0.85 ? 'warn' : 'calm', left: q > 0.25 ? `Air load ${Math.round(q * 100)}%` : `${Math.round(spare / 1000).toLocaleString('en-US')} t to burn`,
+    right: want < 0.97 || (q > 0.25 && now < want - 0.1) ? `Throttle ${Math.round(want * 20) * 5}%` : 'Full throttle', note: t < 10 ? 'Space at zero' : s.mode === 'node' ? 'Following the climb' : 'Press 7 to follow the climb',
+  };
+}
+
 /** What the burn counter says, or null when no burn is near. */
 export function burnInfo(s: Sim): BurnInfo | null {
+  if (s.stacked && !s.finished) return launchInfo(s);
   if (s.finished || !s.separated || !s.pred) return null;
   const ship = s.spec.kind === 'ship', p = s.pred;
   if (outbound(s)) {
@@ -219,7 +249,7 @@ export function burnInfo(s: Sim): BurnInfo | null {
     const secs = Math.max(1, Math.round(((s.mass * 3300) / thrust) * (1 - Math.exp(-dv / 3300))));
     return {
       title: 'Boostback burn', value: `${Math.round(dv).toLocaleString('en-US')} m/s`, fill: clamp(dv / 1650, 0, 1), tone: burning && dv < 160 ? 'warn' : 'calm',
-      left: s.group === 2 || dv < 160 ? (burning && dv < 160 ? 'Ease off with F' : '13 engines, full throttle') : 'Press 2 for 13 engines', right: burning ? `${secs} s to go` : `Lasts ${secs} s`,
+      left: s.group === 2 || dv < 160 ? (burning && dv < 160 ? 'Ease off with Ctrl' : '13 engines, full throttle') : 'Press 2 for 13 engines', right: burning ? `${secs} s to go` : `Lasts ${secs} s`,
       note: aim.off > 12 ? `Turn ${Math.round(aim.off)}° ${s.mode === 'node' ? 'more' : 'first: press 7'}` : !s.ignited ? 'Lined up. Light with Z' : dv < 160 ? 'Cut with X at zero' : 'Hold the heading',
     };
   }
@@ -231,7 +261,7 @@ export function burnInfo(s: Sim): BurnInfo | null {
     return {
       title: ship ? 'Flip and landing burn' : 'Landing burn', value: now ? 'Now' : `in ${p.burnIn.toFixed(1)} s`, fill: clamp(1 - p.burnIn / 25, 0, 1), tone: now ? 'now' : p.burnIn < 9 ? 'warn' : 'calm',
       left: ship ? '3 engines, low throttle' : '13 engines, full throttle', right: `Lasts ${secs} s`,
-      note: ship ? (s.group === 3 ? 'Tap R, then press 6 to flip' : 'Press 3, tap R, then 6 to flip') : s.group === 2 ? `Light with Z. Lose ${kmh(at)}` : `Press 2, then Z. Lose ${kmh(at)}`,
+      note: ship ? (s.group === 3 ? 'Tap Shift, then press 6 to flip' : 'Press 3, tap Shift, then 6 to flip') : s.group === 2 ? `Light with Z. Lose ${kmh(at)}` : `Press 2, then Z. Lose ${kmh(at)}`,
     };
   }
   if (ship && s.tilt > 35 * DEG) return { title: 'Flip', value: `${Math.round(s.tilt / DEG)}°`, fill: clamp(1 - s.tilt / (90 * DEG), 0, 1), tone: 'warn', left: s.mode === 'up' ? 'Coming upright' : 'Press 6 to flip', right: '', note: 'Low throttle until nearly upright' };
