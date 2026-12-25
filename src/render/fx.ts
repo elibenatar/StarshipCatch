@@ -318,6 +318,11 @@ void main() {
 #ifdef EXTREME
   if (uSteamOn > 0.5) { vec2 su = gl_FragCoord.xy / uRes; a *= 1.0 - textureLod(tSt, su, 0.0).a * smoothstep(-10.0, 10.0, vD - textureLod(tStD, su, 0.0).r * 1000.0); }
 #endif
+#ifdef ULTRA
+  // two finer octaves tear the round sprite into wisps
+  float f1 = textureLod(tNoise3, vec3(vQ * 1.7 + vM.w * 11.0, vM.w * 9.0 + uTime * 0.12), 0.0).r, f2 = textureLod(tNoise3, vec3(vQ * 4.1 - vM.w * 5.0, vM.w * 2.0 - uTime * 0.2), 0.0).g;
+  if (vM.x > 0.4) { a *= smoothstep(0.10, 0.75, f1 * 0.6 + f2 * 0.4 + (1.0 - r) * 0.42 - 0.12); n = mix(n, f1 * 0.65 + f2 * 0.35, 0.45); }
+#endif
   if (a < 0.002) discard;
   float front = sqrt(max(1.0 - r * r, 0.0));
   float lit = 0.5 + 0.5 * dot(normalize(vR + 1e-4), uSunD);
@@ -362,6 +367,7 @@ export class Particles {
     this.mesh.frustumCulled = false; this.mesh.renderOrder = 3;
   }
   setExtreme(on: boolean) { toggle(this.m, on); }
+  setUltra(on: boolean) { if (on === 'ULTRA' in this.m.defines) return; if (on) this.m.defines.ULTRA = 1; else delete this.m.defines.ULTRA; this.m.needsUpdate = true; }
   clear() { this.d.fill(0); }
   emit(p: Puff) {
     const S = Particles.S, o = this.next * S, d = this.d;

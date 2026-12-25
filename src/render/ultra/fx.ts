@@ -183,7 +183,7 @@ void main() {
   float t0, t1; if (!span(rd, t0, t1)) discard;
   t1 = min(t1, sceneDist(rdW)); if (t1 <= t0) discard;
   // samples gathered towards the hull's axis, where the layer is thin and bright
-  float den = max(1.0 - rd.y * rd.y, 1e-4), tc = clamp(-dot(uCamL.xz, rd.xz) / den, t0, t1), D = max(length(uCamL.xz + rd.xz * tc), 4.0);
+  float den = max(1.0 - rd.y * rd.y, 1e-4), tc = clamp(-dot(uCamL.xz, rd.xz) / den, t0, t1), D = max(length(uCamL.xz + rd.xz * tc), 4.0) + 5.0;
   float a0 = atan((t0 - tc) / D), a1 = atan((t1 - tc) / D), jit = fract(ign(gl_FragCoord.xy) + uFrame * 0.61803399), tp = t0;
   vec3 L = vec3(0.0); float od = 0.0;
   vec3 fp = normalize(uFlow - vec3(0.0, uFlow.y, 0.0)), lat = normalize(cross(vec3(0.0, 1.0, 0.0), fp)); float drift = uFlow.y / max(length(uFlow.xz), 0.25), h3 = uHot * uHot;
@@ -203,15 +203,16 @@ void main() {
     // a sheet of glowing gas is seen edge-on at the limb and through its thinnest side face-on
     float graze = 1.0 - abs(dot(rd.xz, p.xz) / max(r, 0.01)), limb = mix(0.16, 1.0, graze * graze); k1 *= mix(0.55, 1.15, graze); k2 *= limb; k3 *= limb;
     float ends = 1.0 + 1.3 * smoothstep(41.0, 51.0, p.y) + 0.6 * smoothstep(5.0, 0.0, p.y);
-    vec3 e = mix(vec3(1.0, 0.46, 0.26), vec3(1.0, 0.84, 0.76), uHot * 0.8) * k1 * streak * (0.40 + 0.95 * face * face) * 0.70 * ends + mix(vec3(1.0, 0.34, 0.24), vec3(1.0, 0.30, 0.62), smoothstep(0.0, 2.5, o2)) * k2 * (0.35 + 1.0 * big) * mix(0.075, 0.20, smoothstep(0.3, 2.5, o2)) * ends + vec3(0.55, 0.20, 0.95) * k3 * (0.35 + 1.1 * big) * 0.050;
+    vec3 e = mix(vec3(1.0, 0.46, 0.26), vec3(1.0, 0.84, 0.76), uHot * 0.8) * k1 * streak * (0.40 + 0.95 * face * face) * 0.70 * ends + mix(vec3(1.0, 0.34, 0.24), vec3(1.0, 0.30, 0.62), smoothstep(0.0, 2.5, o2)) * k2 * (0.35 + 1.0 * big) * mix(0.075, 0.29, smoothstep(0.3, 2.5, o2)) * ends + vec3(0.55, 0.20, 0.95) * k3 * (0.35 + 1.1 * big) * 0.050;
     // from behind, the layer shows as a thin envelope round the whole outline
     float halo = exp(-o2 / 3.0) * smoothstep(-1.15, 0.1, face) * graze * graze * (0.4 + 1.0 * big); e += vec3(1.0, 0.36, 0.40) * halo * 0.095;
     // torn off the skirt and flap roots, drawn out down the wake and breaking up
     float bk = max(-dot(p, fp), 0.0), ry = p.y + 1.5 + bk * (drift + 0.32), n1 = n3(vec3(p.x / 5.0, p.y / 5.0, (p.z + uTime * 44.0) / 9.0)), n2 = n3(vec3(p.x / 1.7, p.y / 1.7, (p.z + uTime * 60.0) / 3.6));
-    float rib = exp(-pow(ry / (0.9 + bk * 0.055), 2.0)) * exp(-pow(dot(p, lat) / (3.3 + bk * 0.05), 4.0)) * exp(-bk / 21.0) * smoothstep(-3.0, 2.0, bk + 3.0 * front) * smoothstep(0.34 + bk * 0.006, 0.8, n1 * 0.6 + n2 * 0.4 + 0.12);
+    float rib = exp(-pow(ry / (1.2 + bk * 0.10), 2.0)) * exp(-pow(dot(p, lat) / (3.4 + bk * 0.10), 2.0)) * exp(-bk / 15.0) * smoothstep(62.0, 28.0, bk) * smoothstep(-60.0, -34.0, p.y) * smoothstep(-3.0, 2.0, bk + 3.0 * front) * smoothstep(0.34 + bk * 0.006, 0.8, n1 * 0.6 + n2 * 0.4 + 0.12);
     float wake = exp(-pow(dot(p, lat) / (5.4 + bk * 0.07), 2.0)) * exp(-bk / 26.0) * smoothstep(3.5, 11.0, bk) * smoothstep(0.45, 0.85, n1 * 0.7 + n2 * 0.3) * ax;
-    e += vec3(1.0, 0.44, 0.40) * rib * 2.3 + vec3(1.0, 0.36, 0.50) * wake * 0.17;
-    L += e * ax * h3 * dt; od += (k1 * 0.05 + k2 * 0.003) * ax * h3 * dt;
+    e *= ax; // the sheet ends with the hull; what trails from it does not
+    e += vec3(1.0, 0.44, 0.40) * rib * 0.75 + vec3(1.0, 0.36, 0.50) * wake * 0.17;
+    L += e * h3 * dt; od += (k1 * 0.05 + k2 * 0.003) * ax * h3 * dt;
   }
   oCol = vec4(L * flick, 1.0 - exp(-od));
 }`;
@@ -220,8 +221,8 @@ export class UltraPlasma extends Carried {
   constructor(shared: Record<string, IUniform>) { super(PLASMA, shared, { uFlow: { value: new Vector3(0, 0, 1) }, uHot: { value: 0 } }, 1); }
   update(hot: number, base: Vector3, q: Quaternion, flow: Vector3, cam: Vector3, steps: number) {
     this.mesh.visible = hot > 0.05; if (!this.mesh.visible) return;
-    const u = this.m.uniforms; u.uHot.value = Math.min(hot, 1.1); u.uFlow.value.copy(flow); u.uSteps.value = steps;
-    this.place(base, q, cam, [-26, -30, -66], [26, 74, 30]);
+    const u = this.m.uniforms; u.uHot.value = Math.min(hot, 1.1); u.uFlow.value.copy(flow); u.uSteps.value = steps + 24;
+    this.place(base, q, cam, [-28, -62, -72], [28, 74, 30]);
   }
 }
 
@@ -238,12 +239,12 @@ void main() {
     if (uCone > 0.01) {
       // air expanding past the grid fins drops below its dew point in a skirt that snaps shut behind
       float y = p.y - 61.5, rs = 4.9 + max(y, 0.0) * 0.62, w = n3(vec3(p.xz / 5.0, (p.y - uTime * 60.0) / 9.0)), w2 = n3(vec3(p.xz / 1.6 + 0.3, (p.y - uTime * 85.0) / 5.0)), g = 0.5 + 0.5 * n3(vec3(p.xz / 13.0, uTime * 2.3));
-      d += uCone * g * exp(-pow((r - rs) / (0.45 + max(y, 0.0) * 0.16), 2.0)) * smoothstep(-0.6, 2.0, y) * smoothstep(10.0, 1.5, y + (w - 0.5) * 11.0) * smoothstep(0.30, 0.78, w * 0.6 + w2 * 0.4) * 0.17;
+      d += uCone * g * exp(-pow((r - rs) / (0.45 + max(y, 0.0) * 0.16), 2.0)) * smoothstep(-0.6, 2.0, y) * smoothstep(10.0, 1.5, y + (w - 0.5) * 11.0) * smoothstep(0.30, 0.78, w * 0.6 + w2 * 0.4) * 0.30;
     }
     if (uTrail > 0.01 && p.y > 62.0) {
       // vortices off the fin tips, winding slowly as they stretch away
       float y = p.y - 65.0, a = y * 0.055 - uTime * 0.4;
-      for (int k = 0; k < 3; k++) { float b = float(k) * 1.5707963 + (k == 2 ? 3.1415926 : 0.0) + a * 0.15; vec2 c = vec2(cos(b), -sin(b)) * (9.0 + 0.012 * y) + vec2(sin(a * 5.0 + float(k)), cos(a * 5.0 + float(k))) * 0.02 * y; float rr = 0.26 + y * 0.010; d += uTrail * exp(-dot(p.xz - c, p.xz - c) / (rr * rr)) * smoothstep(0.0, 2.0, y) * exp(-y / 26.0) * 0.34 * (0.5 + n3(vec3(c / 9.0, (y - uTime * 40.0) / 7.0))) * 0.9; }
+      for (int k = 0; k < 3; k++) { float b = float(k) * 1.5707963 + (k == 2 ? 3.1415926 : 0.0) + a * 0.15; vec2 c = vec2(cos(b), -sin(b)) * (9.0 + 0.012 * y) + vec2(sin(a * 5.0 + float(k)), cos(a * 5.0 + float(k))) * 0.02 * y; float rr = 0.26 + y * 0.010; d += uTrail * exp(-dot(p.xz - c, p.xz - c) / (rr * rr)) * smoothstep(0.0, 2.0, y) * exp(-y / 26.0) * 0.24 * (0.5 + n3(vec3(c / 9.0, (y - uTime * 40.0) / 7.0))) * 0.9; }
     }
     float a = 1.0 - exp(-d * dt); sum += T * a; T *= 1.0 - a;
   }

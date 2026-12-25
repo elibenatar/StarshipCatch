@@ -100,7 +100,7 @@ export class View {
   setUltra(on: boolean) {
     if (on === this.ultra) return;
     this.ultra = on;
-    ultraPatch.fn = on ? softShadows : null;
+    ultraPatch.fn = on ? softShadows : null; this.particles.setUltra(on);
     const swap = (o: Object3D) => {
       const m = o as Mesh; if (!m.isMesh) return;
       const std = (m.userData.std ?? m.material) as Material;
@@ -204,7 +204,9 @@ export class View {
     const dir = a1.set(Math.sin(a), rnd(0.35), Math.cos(a)).applyQuaternion(s.q);
     this.particles.emit({
       pos: base.addScaledVector(dir, 4.6), vel: dir.clone().multiplyScalar(this.extreme ? 7 + Math.random() ** 3 * 46 : 60 + Math.random() * 90).add(s.vel),
-      ...(this.extreme
+      ...(this.ultra
+        ? { size: 0.8, grow: 13, life: 0.14 + Math.random() * 0.34, color: [0.5, 0.3, 0.2] as [number, number, number], alpha: 0.42 * k, heat: 1.0, cool: 2.2, drag: 0 }
+        : this.extreme
         ? { size: 0.9, grow: 9, life: 0.25 + Math.random() * 0.4, color: [0.5, 0.3, 0.2] as [number, number, number], alpha: 0.55 * k, heat: 0.86, cool: 1.5, drag: 0 }
         : { size: 1.6, grow: 34, life: 0.7 + Math.random() * 0.5, color: [0.6, 0.6, 0.66] as [number, number, number], alpha: 0.10 * k, heat: 0.72, cool: 3, drag: 0 }),
     });
@@ -265,7 +267,7 @@ export class View {
       }
     }
     // hot-staging fire venting through the truss
-    if (s.spec.kind === 'booster' && !s.separated && s.t > 0.6) { this.acc.stage += dt * 150 * smoothstep(0.6, 1.6, s.t); while (this.acc.stage > 1) { this.acc.stage--; this.stagePuff(s, 0.8); } }
+    if (s.spec.kind === 'booster' && !s.separated && s.t > 0.6) { this.acc.stage += dt * (this.ultra ? 300 : 150) * smoothstep(0.6, 1.6, s.t); while (this.acc.stage > 1) { this.acc.stage--; this.stagePuff(s, 0.8); } }
     // exhaust striking the pad or the sea
     const base = s.pointAt(0, a3), low = base.y;
     const atPad = this.extreme && Math.hypot(base.x - TOWER.catchX, base.z) < 190;
@@ -391,7 +393,7 @@ export class View {
     q1.copy(s.q).multiply(q2.setFromAxisAngle(a1.set(1, 0, 0), s.gimbal.x * s.spec.gimbalMax * 0.9)).multiply(q2.setFromAxisAngle(a1.set(0, 0, 1), s.gimbal.z * s.spec.gimbalMax * 0.9));
     const facing = s.va.length() > 1 ? -a1.copy(Y).applyQuaternion(s.q).dot(s.va) / s.va.length() : 0;
     const wrap = s.thrust > 0 && facing > 0.4 ? clamp((s.dynP * 64 * 6) / Math.max(s.thrust, 1), 0, 1) * smoothstep(6e3, 45e3, s.dynP) : 0;
-    const night = this.look.night, gain = night ? 0.16 : 1;
+    const night = this.look.night, gain = night ? (this.ultra ? 0.30 : 0.16) : 1;
     const off = booster ? 0 : 0.55;
     const nozzle = a2.set(0, off, 0).applyQuaternion(s.q).add(base);
     const set = this.ultra ? this.uFx! : null, bp = set?.booster ?? this.boosterPlume, sp = set?.ship ?? this.shipPlume, glow = set?.plasma ?? this.plasma;
@@ -432,7 +434,7 @@ export class View {
     u.uFireCol.value.set(1, 0.62, 0.36).multiplyScalar(this.fire.intensity * 9);
     for (const f of this.floods) {
       f.position.copy(f.userData.at as Vector3).sub(O); f.target.position.set(6, 98, 0).sub(O);
-      f.intensity = night * 17000;
+      f.intensity = night * (this.ultra ? 6500 : 17000);
     }
     u.uNight.value = night; surf.uLamp.value = night || (this.tod !== 'midday' ? 0.12 : 0); u.uPad.value = night * 0.75;
     const drift = s.wind.speed * 1.3;

@@ -160,7 +160,11 @@ void main() {
   float ph = mix(hg(c, 0.55), 0.0796, 0.55);
   vec3 sun = uSunE * transTo(60.0, uSun.y), sky = uSunE * (multiAt(60.0, uSun.y) * 5.4 + transTo(60.0, uSun.y) * vec3(0.022, 0.040, 0.075)) / PI;
   vec3 bounce = (sun * mu * 0.22 + sky) * vec3(0.30, 0.27, 0.22);
-  vec3 pad = vec3(1.0, 0.86, 0.66) * uNight * 0.035;
+#ifdef ULTRA
+  const float inner = 0.0; vec3 pad = vec3(1.0, 0.86, 0.66) * uNight * 0.020;
+#else
+  const float inner = 0.011; vec3 pad = vec3(1.0, 0.86, 0.66) * uNight * 0.035;
+#endif
   for (int k = 0; k < 170; k++) {
     if (t > t1 || T < 0.015) break;
     vec3 p = uCam + rd * t;
@@ -175,7 +179,15 @@ void main() {
       float lit = exp(-od * 1.0) * 0.66 + exp(-od * 0.22) * 0.25 + exp(-od * 0.05) * 0.09;
       float above = steamBase(p + vec3(0.0, 16.0, 0.0)) * 0.6 + steamBase(p + vec3(0.0, 40.0, 0.0)) * 0.4;
       vec3 S = sun * lit * (ph * 4.3) + sky * mix(0.88, 0.26, above) + bounce * 0.7 * exp(-max(p.y, 0.0) / 60.0) + pad;
-      vec3 fl = uFirePos - p; S += uFireCol * vec3(1.0, 0.72, 0.62) * mix(0.05, 0.011, uNight) / (dot(fl, fl) + 260.0) * exp(-length(fl) * mix(0.0, 0.016, uNight));
+      vec3 fl = uFirePos - p; S += uFireCol * vec3(1.0, 0.72, 0.62) * mix(0.05, inner, uNight) / (dot(fl, fl) + 260.0) * exp(-length(fl) * mix(0.0, 0.016, uNight));
+#ifdef ULTRA
+      // the engines burn inside the cloud: let it shade itself from their side as well
+      if (uFireCol.r > 1.0) {
+        vec3 src = vec3(uFirePos.x, max(uFirePos.y - 22.0, 14.0), uFirePos.z), to = src - p; float fd = length(to), fo = 0.0; to /= fd;
+        fo = steamDens(p + to * 3.0, 0.0) * 6.0 + steamDens(p + to * 9.0, 0.0) * 9.0 + (steamBase(p + to * min(20.0, fd * 0.5)) + steamBase(p + to * min(38.0, fd * 0.8))) * 1.1;
+        S += uFireCol * vec3(0.92, 0.78, 0.86) * mix(0.035, 0.30, uNight) * (exp(-fo) * 0.8 + exp(-fo * 0.2) * 0.2) / (fd * fd + 260.0);
+      }
+#endif
       float at = exp(-d * dt * 1.25), w = T * (1.0 - at);
       L += w * S * 0.97; wd += t * w; ws += w; T *= at;
     }

@@ -274,7 +274,11 @@ vec3 shadeGround(vec3 rd, float t, vec2 g, vec2 gx, vec2 gy, bool rough) {
     alb = mix(alb, vec3(0.028, 0.038, 0.016), scrub * 0.75);
 #ifdef EXTREME
     vec4 t1 = noiseMix(g, gx, gy, 5.3), t2 = noiseMix(g + 5.0, gx, gy, 2.1);
+#ifdef ULTRA
+    float tuft = smoothstep(0.85, 0.10, px) * k; // finer sampling would show this small tile repeating
+#else
     float tuft = smoothstep(4.0, 0.25, px) * k;
+#endif
     alb *= mix(1.0, 0.45 + 1.1 * t1.g, tuft * mix(0.35, 0.85, veg)) * mix(1.0, 0.6 + 0.8 * t2.r, tuft * 0.6 * smoothstep(1.0, 0.1, px));
     n = normalize(n + vec3(t1.r - 0.5, 0.0, t1.b - 0.5) * tuft * mix(0.35, 1.5, veg));
 #endif
