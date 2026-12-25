@@ -13,18 +13,20 @@
 
 <div id="hud" class="off">
   <canvas id="world"></canvas>
-  <div id="top"><div id="clock">T+00:00:00</div><p id="hint"></p><div id="callout" role="status"></div></div>
+  <div id="top">
+    <section id="tel" aria-label="Flight data">
+      <div class="big"><h2>Speed</h2><p><b id="speed">0</b><i>km/h</i></p></div>
+      <div class="mid"><div id="clock">T+00:00:00</div><div class="tank" id="fuel"><u><s id="prop-bar"></s></u><span id="prop"></span></div></div>
+      <div class="big"><h2>Altitude</h2><p><b id="alt">0</b><i id="alt-u">km</i></p></div>
+    </section>
+    <p id="hint"></p><div id="callout" role="status"></div>
+  </div>
   <dl id="second"></dl>
   <section id="burn" aria-label="Burn counter" hidden><div><h2 id="b-title"></h2><strong id="b-value"></strong></div><u><s id="b-fill"></s></u><div><span id="b-left"></span><span id="b-right"></span></div><p id="b-note"></p></section>
   <div id="bar">
-    <section id="own" aria-label="Vehicle">
+    <section id="own" aria-label="Engines">
+      <h2 id="own-name">Super Heavy</h2>
       <div class="eng" id="own-eng"></div>
-      <div class="tel">
-        <h2 id="own-name">Super Heavy</h2>
-        <p class="big"><b id="speed">0</b><i>km/h</i></p>
-        <p class="big"><b id="alt">0</b><i id="alt-u">km</i></p>
-        <div class="tank" id="fuel"><u><s id="prop-bar"></s></u><span id="prop"></span></div>
-      </div>
     </section>
     <section id="centre">
       <div class="side">
