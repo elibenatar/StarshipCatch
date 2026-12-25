@@ -37,10 +37,18 @@ const range = (n: number) => Array.from({ length: n }, (_, i) => i);
 
 // Public figures where SpaceX or press have given them (length, engine count, Raptor 3 thrust);
 // dry masses and residual propellant are estimates tuned to reproduce flown timelines.
+export type FuelMargin = 'real' | 'extra' | 'plenty';
+/** Propellant aboard when a scenario starts, kg. The tight load leaves roughly what a clean flight needs. */
+export const FUEL: Record<FuelMargin, Record<VehicleKind, number>> = {
+  real: { booster: 405e3, ship: 38e3 },
+  extra: { booster: 435e3, ship: 50e3 },
+  plenty: { booster: 475e3, ship: 64e3 },
+};
+
 export const BOOSTER: VehicleSpec = {
   kind: 'booster',
   length: 72.3, radius: 4.5,
-  dryMass: 290e3, propCap: 425e3,
+  dryMass: 290e3, propCap: FUEL.plenty.booster,
   dryCom: 27, propCom: 13,
   engines: [...ring(3, 1.0, 0, true), ...ring(10, 2.45, 1, true), ...ring(20, 4.02, 2, false)],
   groups: [range(3), range(13), range(33)],
@@ -54,7 +62,7 @@ export const BOOSTER: VehicleSpec = {
 export const SHIP: VehicleSpec = {
   kind: 'ship',
   length: 52.1, radius: 4.5,
-  dryMass: 145e3, propCap: 45e3,
+  dryMass: 145e3, propCap: FUEL.plenty.ship,
   dryCom: 22.5, propCom: 27,
   engines: [...ring(3, 1.0, 0, true, Math.PI), ...ring(3, 2.95, 1, false, 0, true)],
   groups: [[0], [0, 1], [0, 1, 2]],

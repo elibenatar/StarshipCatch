@@ -3,7 +3,7 @@ import { Pipeline, type Quality } from './render/pipeline.ts';
 import { View, type TimeOfDay } from './render/view.ts';
 import { DT, Sim, type SimEvent } from './sim/sim.ts';
 import { Autopilot } from './sim/autopilot.ts';
-import type { VehicleKind } from './sim/specs.ts';
+import type { FuelMargin, VehicleKind } from './sim/specs.ts';
 import type { WindLevel } from './sim/world.ts';
 import { Cameras } from './cameras.ts';
 import { Input, type Action } from './input.ts';
@@ -12,7 +12,7 @@ import { Sound } from './audio.ts';
 
 const $ = <T extends HTMLElement = HTMLElement>(id: string) => document.getElementById(id) as T;
 type State = 'menu' | 'fly' | 'pause' | 'result';
-interface Setup { scenario: VehicleKind; tod: TimeOfDay; wind: WindLevel; quality: Quality; guidance: boolean }
+interface Setup { scenario: VehicleKind; tod: TimeOfDay; wind: WindLevel; fuel: FuelMargin; quality: Quality; guidance: boolean }
 
 const store = {
   get<T>(k: string, d: T): T { try { const v = localStorage.getItem(`starship-catch:${k}`); return v ? (JSON.parse(v) as T) : d; } catch { return d; } },
@@ -22,7 +22,7 @@ const store = {
 const CONTROLS: [string, string[]][] = [
   ['Pitch and yaw', ['W', 'A', 'S', 'D']], ['Roll', ['Q', 'E']], ['Throttle up, down', ['R', 'F']], ['Full throttle', ['Z']],
   ['Light or cut engines', ['Space']], ['Engine groups', ['1', '2', '3']], ['SAS modes', ['4', '…', '8']], ['SAS, RCS on or off', ['T', 'G']],
-  ['Time warp', [',', '.']], ['Change camera, recentre', ['V', 'C']], ['Orbit and zoom', ['Drag', 'Scroll']], ['Pause, restart', ['Esc', 'Backspace']], ['Hide display', ['H']],
+  ['Autopilot on or off', ['`']], ['Time warp', [',', '.']], ['Change camera, recentre', ['V', 'C']], ['Orbit and zoom', ['Drag', 'Scroll']], ['Pause, restart', ['Esc', 'Backspace']], ['Hide display', ['H']],
 ];
 
 function controlsInto(el: HTMLElement) {
@@ -41,6 +41,10 @@ class Game {
   state: State = 'menu';
   sim: Sim;
   ap: Autopilot | null = null;
+  /** Started as a demo, so a restart is a demo too. */
+  private demo = false;
+  /** The autopilot has flown some of this attempt. */
+  private assisted = false;
   setup: Setup;
   readonly hud = new Hud();
   readonly sound = new Sound();
@@ -55,16 +59,13 @@ class Game {
 
   constructor(readonly pipe: Pipeline, readonly view: View) {
     this.cams = new Cameras($('view'));
-    this.input = new Input(() => (this.state === 'fly' && !this.ap ? this.sim : this.state === 'fly' ? this.demoSim() : null), (a) => this.action(a));
-    this.setup = { scenario: 'booster', tod: 'dawn', wind: 'calm', quality: 'high', guidance: true, ...store.get<Partial<Setup>>('setup', {}) };
+    this.input = new Input(() => (this.state === 'fly' ? this.sim : null), (a) => this.action(a), () => this.ap !== null);
+    this.hud.onAuto = () => this.action({ type: 'autopilot' });
+    this.setup = { scenario: 'booster', tod: 'dawn', wind: 'calm', fuel: 'extra', quality: 'high', guidance: true, ...store.get<Partial<Setup>>('setup', {}) };
     this.sim = Sim.parked(this.setup.scenario);
     this.wireMenu();
     this.toMenu();
   }
-
-  /** While the autopilot flies, keys may drive the camera and clock but not the vehicle. */
-  private readonly dummy = new Sim({ scenario: 'booster' });
-  private demoSim() { this.dummy.outcome = 'caught'; return this.dummy; }
 
   // --- menu ---------------------------------------------------------------------------------------
 
@@ -73,7 +74,7 @@ class Game {
     const apply = (k: keyof Setup) => {
       const f = new FormData(form);
       const before = this.setup;
-      this.setup = { scenario: f.get('scenario') as VehicleKind, tod: f.get('tod') as TimeOfDay, wind: f.get('wind') as WindLevel, quality: f.get('quality') as Quality, guidance: f.get('guidance') !== null };
+      this.setup = { scenario: f.get('scenario') as VehicleKind, tod: f.get('tod') as TimeOfDay, wind: f.get('wind') as WindLevel, fuel: f.get('fuel') as FuelMargin, quality: f.get('quality') as Quality, guidance: f.get('guidance') !== null };
       store.set('setup', this.setup);
       if (k === 'tod') this.view.setTime(this.setup.tod);
       if (k === 'quality') this.quality();
@@ -90,11 +91,12 @@ class Game {
     form.addEventListener('keydown', (e) => { if (e.key === 'Enter' && e.target instanceof HTMLInputElement) { e.preventDefault(); this.begin(false); } });
     $('demo').addEventListener('click', () => this.begin(true));
     $('resume').addEventListener('click', () => this.action({ type: 'pause' }));
-    $('again').addEventListener('click', () => this.begin(this.ap !== null, true));
-    $('r-again').addEventListener('click', () => this.begin(this.ap !== null));
+    $('again').addEventListener('click', () => this.begin(this.demo, true));
+    $('r-again').addEventListener('click', () => this.begin(this.demo));
     for (const id of ['quit', 'r-menu']) $(id).addEventListener('click', () => this.toMenu());
-    $('result').addEventListener('keydown', (e) => { if (e.key === 'Enter' && e.target === $('result')) this.begin(this.ap !== null); });
+    $('result').addEventListener('keydown', (e) => { if (e.key === 'Enter' && e.target === $('result')) this.begin(this.demo); });
     $('full').addEventListener('click', () => void this.fullscreen());
+    $('keys').addEventListener('click', () => { const c = $('controls'); c.hidden = !c.hidden; $('keys').setAttribute('aria-expanded', String(!c.hidden)); if (!c.hidden) c.scrollIntoView({ block: 'nearest' }); });
     const vol = $<HTMLInputElement>('volume');
     this.sound.volume = store.get('volume', 0.7); vol.value = String(this.sound.volume);
     vol.addEventListener('input', () => { this.sound.setVolume(+vol.value); store.set('volume', +vol.value); });
@@ -140,7 +142,8 @@ class Game {
   begin(demo: boolean, same = false) {
     this.sound.start();
     if (!same) this.seed++;
-    this.sim = new Sim({ scenario: this.setup.scenario, wind: this.setup.wind, seed: this.seed });
+    this.sim = new Sim({ scenario: this.setup.scenario, wind: this.setup.wind, fuel: this.setup.fuel, seed: this.seed });
+    this.demo = this.assisted = demo;
     this.ap = demo ? new Autopilot(this.sim) : null;
     this.view.setTime(this.setup.tod); this.view.reset(this.sim);
     this.cams.reset(); this.pipe.cutHistory();
@@ -155,10 +158,19 @@ class Game {
     if (this.state !== 'fly' && this.state !== 'pause') return;
     switch (a.type) {
       case 'pause': this.show(this.state === 'fly' ? 'pause' : 'fly'); if (this.state === 'pause') $('resume').focus(); break;
-      case 'restart': this.begin(this.ap !== null, true); break;
+      case 'autopilot': {
+        if (this.state !== 'fly' || this.sim.finished) break;
+        this.input.release();
+        if (this.ap) { this.ap = null; this.demo = false; this.hud.callout('You have control'); break; }
+        this.sim.input.viewAz = this.cams.viewAz;
+        this.ap = new Autopilot(this.sim); this.assisted = true;
+        this.hud.callout('Autopilot has control. ` or any flight key takes it back');
+        break;
+      }
+      case 'restart': this.begin(this.demo, true); break;
       case 'camera': this.cams.next(); this.pipe.cutHistory(); this.hud.callout(`${this.cams.name} camera`); break;
       case 'recentre': this.cams.recentre(); break;
-      case 'hud': this.hud.visible = !this.hud.visible; this.hud.update(this.sim, 0, 0, this.pipe.camera, this.cams.pos, 1, false); break;
+      case 'hud': this.hud.visible = !this.hud.visible; this.hud.update(this.sim, 0, 0, this.pipe.camera, this.cams.pos, 1, null); break;
       case 'warp': {
         const l = [1, 2, 4, 8], i = l.indexOf(this.warp) + a.d;
         if (a.d > 0 && !this.canWarp()) { this.hud.callout('Time warp needs engines off, away from the ground'); break; }
@@ -199,7 +211,7 @@ class Game {
     this.view.update(s, simDt, this.cams.pos, this.cams.fwd);
     this.pipe.sunVisible += ((this.view.sunClear(s, this.cams.pos) ? 1 : 0) - this.pipe.sunVisible) * Math.min(1, dt * 14);
     this.pipe.render(this.cams.pos, this.view.origin, this.view.time);
-    if (this.state === 'fly' || this.state === 'pause') this.hud.update(s, dt, this.cams.viewAz, this.pipe.camera, this.cams.pos, this.warp, this.ap !== null);
+    if (this.state === 'fly' || this.state === 'pause') this.hud.update(s, dt, this.cams.viewAz, this.pipe.camera, this.cams.pos, this.warp, this.ap?.status ?? null);
     else $('hud').classList.add('off');
     this.sound.update(this.state === 'menu' ? null : s, this.cams.pos.distanceTo(s.pos), this.cams.name === 'Onboard', this.state === 'pause');
     this.adapt(real);
@@ -228,9 +240,9 @@ class Game {
     if (r) {
       $('r-title').textContent = booster ? 'Booster caught' : 'Starship caught';
       const best = store.get<Record<string, number>>('best', {}), old = best[s.spec.kind] ?? 0;
-      const fresh = !this.ap && r.total > old;
+      const fresh = !this.assisted && r.total > old;
       if (fresh) { best[s.spec.kind] = r.total; store.set('best', best); }
-      $('r-text').textContent = this.ap ? 'Flown by the autopilot.' : fresh && old ? `New best, up from ${old}.` : old && !fresh ? `Your best is ${old}.` : 'First catch on the board.';
+      $('r-text').textContent = this.assisted ? (this.demo ? 'Flown by the autopilot.' : 'The autopilot flew part of this, so it does not count towards your best.') : fresh && old ? `New best, up from ${old}.` : old && !fresh ? `Your best is ${old}.` : 'First catch on the board.';
       const t = document.createElement('div'); t.className = 'total'; t.textContent = String(r.total);
       const g = document.createElement('small'); g.textContent = `of 1000, grade ${r.grade}`; t.append(g); box.append(t);
       for (const p of r.parts) {

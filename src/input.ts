@@ -2,7 +2,7 @@ import type { SasMode, Sim } from './sim/sim.ts';
 import { clamp } from './sim/world.ts';
 
 export type Action =
-  | { type: 'pause' } | { type: 'restart' } | { type: 'camera' } | { type: 'recentre' } | { type: 'hud' } | { type: 'warp'; d: number };
+  | { type: 'pause' } | { type: 'restart' } | { type: 'camera' } | { type: 'recentre' } | { type: 'hud' } | { type: 'autopilot' } | { type: 'warp'; d: number };
 
 const AXES: Record<string, ['pitch' | 'yaw' | 'roll', number]> = {
   KeyW: ['pitch', 1], KeyS: ['pitch', -1], KeyD: ['yaw', 1], KeyA: ['yaw', -1], KeyE: ['roll', 1], KeyQ: ['roll', -1],
@@ -18,7 +18,7 @@ export class Input {
   private readonly stick = { pitch: 0, yaw: 0, roll: 0 };
   enabled = false;
 
-  constructor(private readonly sim: () => Sim | null, private readonly act: (a: Action) => void) {
+  constructor(private readonly sim: () => Sim | null, private readonly act: (a: Action) => void, private readonly onAuto: () => boolean = () => false) {
     addEventListener('keydown', (e) => this.key(e));
     addEventListener('keyup', (e) => this.down.delete(e.code));
     addEventListener('blur', () => this.down.clear());
@@ -28,12 +28,15 @@ export class Input {
     if (!this.enabled || e.metaKey || e.altKey) return;
     const s = this.sim();
     const c = e.code;
-    if (c in AXES || /^(Digit[1-8]|Space|Backspace|ShiftLeft|ShiftRight|ControlLeft|Comma|Period|Key[RFZXTGVCPH]|Escape)$/.test(c)) e.preventDefault();
+    const tick = c === 'Backquote' || e.key === '`';
+    if (tick || c in AXES || /^(Digit[1-8]|Space|Backspace|ShiftLeft|ShiftRight|ControlLeft|Comma|Period|Key[RFZXTGVCPH]|Escape)$/.test(c)) e.preventDefault();
     this.down.add(c);
     if (e.repeat) return;
+    if (tick && c !== 'Backquote') return this.act({ type: 'autopilot' }); // some layouts move the key
     switch (c) { // these also work while paused
       case 'Escape': case 'KeyP': return this.act({ type: 'pause' });
       case 'Backspace': return this.act({ type: 'restart' });
+      case 'Backquote': return this.act({ type: 'autopilot' });
       case 'KeyV': return this.act({ type: 'camera' });
       case 'KeyC': return this.act({ type: 'recentre' });
       case 'KeyH': return this.act({ type: 'hud' });
@@ -41,6 +44,8 @@ export class Input {
       case 'Period': return this.act({ type: 'warp', d: 1 });
     }
     if (!s || s.finished) return;
+    // touching any flight control hands the vehicle back to the player
+    if (this.onAuto() && (c in AXES || /^(Digit[1-8]|Space|Key[RFZXTG]|Shift(Left|Right)|ControlLeft)$/.test(c))) this.act({ type: 'autopilot' });
     if (/^Digit[1-3]$/.test(c)) return s.setGroup(+c[5]);
     if (/^Digit[4-8]$/.test(c)) return s.setMode(MODE_KEYS(s.spec.kind)[+c[5] - 4][1]);
     if (c === 'Space') return s.ignited ? s.cut() : s.ignite();

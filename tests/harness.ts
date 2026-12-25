@@ -1,11 +1,11 @@
 import { Sim, type SimEvent } from '../src/sim/sim.ts';
 import { Autopilot } from '../src/sim/autopilot.ts';
-import type { VehicleKind } from '../src/sim/specs.ts';
-import type { WindLevel } from '../src/sim/world.ts';
+import type { FuelMargin, VehicleKind } from '../src/sim/specs.ts';
+import { mulberry32, type WindLevel } from '../src/sim/world.ts';
 
 /** Fly a whole scenario on autopilot. */
-export function fly(scenario: VehicleKind, seed: number, wind: WindLevel, log = false) {
-  const s = new Sim({ scenario, seed, wind });
+export function fly(scenario: VehicleKind, seed: number, wind: WindLevel, log = false, fuel: FuelMargin = 'extra') {
+  const s = new Sim({ scenario, seed, wind, fuel });
   const ap = new Autopilot(s);
   const events: SimEvent[] = [];
   let next = 0, phase = '';
@@ -22,3 +22,18 @@ export function fly(scenario: VehicleKind, seed: number, wind: WindLevel, log = 
   return { s, events };
 }
 
+
+/** Autopilot to time `at`, then a few seconds of ham-fisted flying, then a fresh autopilot takes over. */
+export function handover(scenario: VehicleKind, seed: number, at: number, fumble = 4, fuel: FuelMargin = 'extra', watch?: (s: Sim, a: Autopilot) => void) {
+  const s = new Sim({ scenario, seed, wind: 'calm', fuel });
+  let ap = new Autopilot(s);
+  while (!s.finished && s.t < at) { ap.update(); s.step(); }
+  const r = mulberry32(seed * 1000 + at);
+  const I = s.input, stick = () => { I.pitch = r() * 2 - 1; I.yaw = r() * 2 - 1; I.roll = r() * 2 - 1; };
+  s.setMode('hold'); stick();
+  if (s.ignited && r() < 0.5) I.throttle = r();
+  for (let next = s.t + 1.3; !s.finished && s.t < at + fumble;) { if (s.t > next) { stick(); next += 1.3; } s.step(); }
+  ap = new Autopilot(s);
+  for (let next = 0; !s.finished && s.t < 900;) { ap.update(); s.step(); if (watch && s.t > next) { next = s.t + 1; watch(s, ap); } }
+  return s;
+}

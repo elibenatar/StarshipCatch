@@ -5,6 +5,8 @@ A 3D flight simulator that runs in the browser. Fly Super Heavy or Starship back
 - **Catch the booster.** Starts at hot staging, 65 km up. Flip, burn back, steer the fall with the grid fins, light 13 engines, drop to 3 and slide between the arms.
 - **Catch the ship.** Starts in re-entry at 60 km and Mach 14. Manage range with angle of attack and bank, bellyflop, flip, and catch.
 
+The menu sets how much propellant you start with: Realistic leaves only a small reserve after a clean flight, Extra and Generous leave more time to hover. A tighter tank scores higher.
+
 ## Run it
 
 ```bash
@@ -26,6 +28,7 @@ It needs WebGL 2 and is meant for a computer with a dedicated graphics card. Res
 | 1 2 3 | Engine group: 3, 13 or 33 on the booster; 1, 2 or 3 on the ship |
 | 4 5 6 7 8 | SAS: hold, retrograde, upright, boostback or bellyflop, prograde |
 | T, G | SAS on or off, RCS on or off |
+| ` | Autopilot on or off, at any point in the flight. Any flight key also takes control back |
 | , . | Time warp |
 | V, C, drag, scroll | Camera, recentre, orbit, zoom |
 | Esc, Backspace, H | Pause, restart, hide the display |

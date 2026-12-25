@@ -5,7 +5,7 @@ import type { Sim } from './sim.ts';
 
 /**
  * Flies a scenario using only what a player has: stick, throttle, engine groups and SAS modes.
- * It powers the "watch a demo" option and lets the tests prove each scenario can be won.
+ * It can start from any point in a flight, so the player can hand over and take back at will.
  */
 export class Autopilot {
   phase = '';
@@ -15,7 +15,43 @@ export class Autopilot {
   private lastT = 0;
   private latched = 0;
 
-  constructor(private readonly s: Sim) {}
+  constructor(private readonly s: Sim) { if (s.separated) this.engage(); }
+
+  /** Work out from the state of the vehicle which part of the flight this is, and pick it up there. */
+  private engage() {
+    const s = this.s, p = s.pred;
+    s.rcs = true;
+    if (!p || s.finished) return;
+    const slow = s.speed < 70 && s.alt < 1200;
+    if (s.spec.kind === 'booster') {
+      if (s.alt > 45e3 || s.vs > 5) {
+        if (s.node.length() > 12 && s.alt > 30e3) return; // starts with the flip
+        s.cut(); s.setMode('up'); this.go('coast');
+      } else if (slow || (s.ignited && p.burnIn < 3)) this.go('landing');
+      else { s.cut(); s.setMode('retro'); this.go('glide'); }
+      return;
+    }
+    if (s.tilt < 40 * DEG && (slow || (s.ignited && p.burnIn < 4))) this.go('landing');
+    else if (s.alt < 5000 && (slow || p.burnIn < 0.5 || (s.ignited && p.burnIn < 3))) this.startFlip();
+    else { s.cut(); s.setMode('belly'); this.go('entry'); }
+  }
+
+  private startFlip() {
+    // low throttle through the flip: thrust while horizontal only throws the ship sideways
+    const s = this.s, I = s.input;
+    s.setGroup(3); I.throttle = 0.1; s.ignite(); s.setMode('up');
+    I.pitch = I.yaw = I.roll = 0;
+    this.go('flip');
+  }
+
+  /** What it is doing, for the display. */
+  get status(): string {
+    const w: Record<string, string> = {
+      flip: this.s.spec.kind === 'ship' ? 'flipping upright' : 'turning to burn back', boostback: 'boostback burn', coast: 'coasting', glide: 'steering the fall',
+      entry: this.s.mach > 1.05 ? 'managing range' : 'bellyflop', landing: this.committed ? 'settling onto the arms' : 'landing burn',
+    };
+    return w[this.phase] ?? 'standing by';
+  }
 
   private go(phase: string) { this.phase = phase; this.latched = this.s.t; }
 
@@ -41,16 +77,19 @@ export class Autopilot {
     const nose = new Vector3(0, 1, 0).applyQuaternion(s.q);
     switch (this.phase) {
       case '':
-        s.setMode('node'); I.throttle = 0.5; this.go('flip');
+        // a long burn is worth flipping on the engines; for a trim the thrusters turn it for free
+        if (s.node.length() > 200) { s.setGroup(1); I.throttle = 0.5; s.ignite(); } else s.cut();
+        I.pitch = I.yaw = 0; s.setMode('node'); this.go('flip');
         break;
       case 'flip':
-        if (nose.dot(s.node) / s.node.length() > Math.cos(25 * DEG)) { s.setGroup(2); I.throttle = 0.75; this.go('boostback'); }
+        if (nose.dot(s.node) / s.node.length() > Math.cos(25 * DEG)) { s.setGroup(s.node.length() > 60 ? 2 : 1); I.throttle = 0.4; s.ignite(); this.go('boostback'); }
+        if (s.vs < 0 && s.alt < 40e3) { s.cut(); s.setMode('retro'); this.go('glide'); }
         break;
       case 'boostback': {
         const dv = s.node.length();
         I.throttle = clamp(dv / 260, 0.05, 0.75);
         if (dv < 60) s.setGroup(1);
-        if (dv < 1.2 || (dv < 25 && nose.dot(s.node) < 0)) { s.cut(); s.setMode('up'); this.go('coast'); }
+        if (dv < 1.2 || (dv < 25 && nose.dot(s.node) < 0) || (s.vs < 0 && s.alt < 40e3)) { s.cut(); s.setMode('up'); this.go('coast'); }
         break;
       }
       case 'coast':
@@ -66,7 +105,7 @@ export class Autopilot {
         break;
       }
       case 'landing':
-        if (!s.ignited) break;
+        if (!s.ignited) s.ignite();
         this.land(3, 13);
         break;
     }
@@ -108,17 +147,14 @@ export class Autopilot {
         I.roll = clamp(-side * 0.45 + (T < 25 ? sv * 0.12 : 0), -1, 1);
       }
       if (s.alt < 5000 && p.burnIn <= 0) {
-        // low throttle through the flip: thrust while horizontal only throws the ship sideways
-        s.setGroup(3); I.throttle = 0.1; s.ignite(); s.setMode('up');
-        I.pitch = I.yaw = I.roll = 0;
-        this.go('flip');
+        this.startFlip();
       }
     } else if (this.phase === 'flip') {
       // rotate past vertical, leaning against the sideways speed the burn is adding
       const vh = Math.max(Math.hypot(s.vel.x, s.vel.z), 1);
       this.lean(-s.vel.x / vh, -s.vel.z / vh);
       if (s.tilt < 30 * DEG || s.t - this.latched > 7) this.go('landing');
-    } else this.land(1, 3);
+    } else { if (!s.ignited) s.ignite(); this.land(1, 3); }
   }
 
   /** Powered descent onto the arms. */
@@ -134,8 +170,10 @@ export class Autopilot {
     const many_a = (0.78 * many * Tmax) / m - g, few_a = Math.max((0.8 * Math.max(few, s.spec.kind === 'ship' ? 2 : 3) * Tmax) / m - g, 2);
     // brake hard to a slow approach speed, hold above the arms until centred, then settle
     const vh = Math.hypot(s.vel.x, s.vel.z);
-    if (!this.committed && off < 3.2 && vh < 2.2) this.committed = true;
-    else if (this.committed && off > 6) this.committed = false;
+    // take the time to centre properly while there is propellant to hover on
+    const hover = (s.prop * 3200) / (m * g), fussy = hover > 35;
+    if (!this.committed && off < (fussy ? 2.4 : 3.2) && vh < (fussy ? 1.3 : 2.2)) this.committed = true;
+    else if (this.committed && (off > 6 || h < -1.5)) this.committed = false; // go round again
     const hold = this.committed ? 0 : 14 + s.wind.speed * 0.9;
     const d = h - hold;
     const slow = Math.sqrt(2 * few_a * (s.spec.kind === 'ship' ? 0.36 : 0.5) * Math.max(d, 0) + 1.2);
@@ -147,12 +185,15 @@ export class Autopilot {
     if (s.spec.kind === 'ship' && vh > 7 && s.vs < -12) need = Math.max(need, m * g * 1.6);
     if (s.spec.kind === 'booster') {
       const three = 3 * Tmax;
+      if (s.group === 3) s.setGroup(2);
       if (s.group === 2 && need < three * 0.8 && -s.vs < 75) s.setGroup(1);
+      else if (s.group === 1 && need > three * 1.05 && s.vs < -45) s.setGroup(2);
     } else {
       const n = need / Tmax;
       if (s.group === 3 && n < 1.75) s.setGroup(2);
       else if (s.group === 2 && n < 0.82) s.setGroup(1);
       else if (s.group === 1 && n > 1.12) s.setGroup(2);
+      else if (s.group === 2 && n > 2.2) s.setGroup(3);
     }
     const n = s.spec.groups[s.group - 1].length;
     I.throttle = clamp((need / (n * Tmax) - s.spec.minThrottle) / (1 - s.spec.minThrottle), 0, 1);
@@ -181,13 +222,19 @@ export class Autopilot {
       // wait off the arm tips until lined up with the gap, then slide straight in
       if (Math.abs(ez) < 3.2 && Math.abs(s.vel.z) < 1.6) this.lined = true;
       else if (Math.abs(ez) > 7 && -ex > 9) this.lined = false;
-      const lx = TOWER.catchX + (this.lined ? 0 : 38) - s.pos.x, lz = -s.pos.z;
+      let lx = TOWER.catchX + (this.lined ? 0 : 38) - s.pos.x, lz = -s.pos.z;
+      // from behind or beside the tower, go round it rather than through it
+      const round = (s.pos.z < 0 ? -1 : 1) * 42;
+      if (s.pos.x < 13 && Math.abs(s.pos.z) < 30) { lx = Math.min(-24 - s.pos.x, 0); lz = round - s.pos.z; }
+      else if (s.pos.x < 44 && Math.abs(s.pos.z) > 12) { lx = 62 - s.pos.x; lz = round - s.pos.z; }
       const vx = s.vel.x + n0.x * g * 0.9, vz = s.vel.z + n0.z * g * 0.9;
       const [kp, acc] = s.spec.kind === 'booster' ? [0.13, 0.7] : [0.17, 0.9];
       const close = (e: number) => Math.sign(e) * Math.min(kp * Math.abs(e), Math.sqrt(acc * Math.abs(e)), 14);
-      // a slow trim takes out whatever steady push the wind estimate misses
-      const slow = Math.hypot(lx, lz) < 16 && vh < 2.5 ? 0.02 : 0;
-      this.ix = clamp(this.ix + lx * slow * dt, -0.7, 0.7); this.iz = clamp(this.iz + lz * slow * dt, -0.7, 0.7);
+      // a slow trim takes out whatever steady push the wind estimate misses; it fades away from the
+      // target so it cannot wind up during the approach
+      if (Math.hypot(lx, lz) < 7 && vh < 1.5) {
+        this.ix = clamp(this.ix + lx * 0.015 * dt, -0.35, 0.35); this.iz = clamp(this.iz + lz * 0.015 * dt, -0.35, 0.35);
+      } else { const k = Math.exp(-dt / 2); this.ix *= k; this.iz *= k; }
       ax = (close(lx) - vx) * 0.5 - windX + this.ix;
       az = (close(lz) - vz) * 0.5 - windZ + this.iz;
     }

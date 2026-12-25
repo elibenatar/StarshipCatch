@@ -2,12 +2,12 @@ import { Vector3, type PerspectiveCamera } from 'three';
 import type { Sim } from '../sim/sim.ts';
 import { clamp, DEG, groundXZ } from '../sim/world.ts';
 import { TOWER } from '../sim/tower.ts';
-import { SHIP, powerOf, type EngineDef } from '../sim/specs.ts';
+import { powerOf, type EngineDef } from '../sim/specs.ts';
 import { MODE_KEYS } from '../input.ts';
 import { drawNavball, fit } from './navball.ts';
 
 const $ = <T extends HTMLElement = HTMLElement>(id: string) => document.getElementById(id) as T;
-const GOOD = '#6fe39a', WARN = '#ffc14d', BAD = '#ff6a55';
+const GOOD = '#8fe3b0', WARN = '#ffb547', BAD = '#ff7a66';
 const rate = (v: number, ok: number, max: number) => (Math.abs(v) <= ok ? GOOD : Math.abs(v) <= max ? WARN : BAD);
 
 function engineSvg(defs: EngineDef[]) {
@@ -26,7 +26,9 @@ function compass(x: number, z: number) {
 export class Hud {
   visible = true;
   guidance = true;
-  private ownDots: SVGElement[] = []; private otherDots: SVGElement[] = [];
+  private ownDots: SVGElement[] = [];
+  /** Wired by the game: clicking the autopilot label. */
+  onAuto = () => {};
   private calloutT = 0;
   private slow = 0;
   private modes: [HTMLElement, string][] = [];
@@ -37,8 +39,16 @@ export class Hud {
     $('own-name').textContent = b ? 'Super Heavy' : 'Starship';
     $('own-eng').innerHTML = engineSvg(s.spec.engines);
     this.ownDots = [...$('own-eng').querySelectorAll<SVGElement>('.en')];
-    $('other').hidden = !b; $('entry').hidden = b;
-    if (b) { $('other-eng').innerHTML = engineSvg(SHIP.engines); this.otherDots = [...$('other-eng').querySelectorAll<SVGElement>('.en')]; }
+    const rows: [string, string, 'text' | 'bar'][] = b
+      ? [['Speed', 'o-speed', 'text'], ['Altitude', 'o-alt', 'text']]
+      : [['Angle of attack', 'aoa', 'text'], ['Mach', 'mach', 'text'], ['Load', 'gload', 'text'], ['Heating', 'heat', 'bar'], ['Heat shield', 'shield', 'bar']];
+    const dl = $('second'); dl.replaceChildren();
+    const head = document.createElement('dd'); head.className = 'head'; head.textContent = b ? 'Starship, to orbit' : 'Re-entry'; dl.append(head);
+    for (const [label, id, kind] of rows) {
+      const dt = document.createElement('dt'), dd = document.createElement('dd'); dt.textContent = label;
+      if (kind === 'bar') { const u = document.createElement('u'), f = document.createElement('s'); f.id = id; u.append(f); dd.append(u); } else dd.id = id;
+      dl.append(dt, dd);
+    }
     const m = $('modes'); m.replaceChildren(); this.modes = [];
     for (const [k, mode, label] of MODE_KEYS(s.spec.kind)) {
       const el = document.createElement('button');
@@ -50,17 +60,19 @@ export class Hud {
     const g = $('groups'); g.replaceChildren();
     s.spec.groups.forEach((x, i) => {
       const el = document.createElement('button'); el.type = 'button'; el.tabIndex = -1; el.dataset.g = String(i + 1);
-      const kb = document.createElement('kbd'); kb.textContent = String(i + 1); el.append(kb, x.length === 1 ? '1 engine' : `${x.length} engines`);
+      const kb = document.createElement('kbd'); kb.textContent = String(i + 1); el.append(kb, String(x.length));
+      el.title = x.length === 1 ? '1 engine' : `${x.length} engines`;
       el.addEventListener('click', () => { s.setGroup(i + 1); el.blur(); });
       g.append(el);
     });
+    $('sas').onclick = () => s.toggleSas(); $('rcs').onclick = () => { s.rcs = !s.rcs; }; $('auto').onclick = () => this.onAuto();
     this.trail.length = 0; $('callout').textContent = ''; $('hint').textContent = '';
     this.slow = 0;
   }
 
   callout(text: string) { const c = $('callout'); c.textContent = text; c.classList.add('on'); this.calloutT = 4; }
 
-  update(s: Sim, dt: number, viewAz: number, cam: PerspectiveCamera, camPos: Vector3, warp: number, demo: boolean) {
+  update(s: Sim, dt: number, viewAz: number, cam: PerspectiveCamera, camPos: Vector3, warp: number, pilot: string | null) {
     const root = $('hud');
     root.classList.toggle('off', !this.visible);
     if (this.calloutT > 0 && (this.calloutT -= dt) <= 0) $('callout').classList.remove('on');
@@ -72,24 +84,24 @@ export class Hud {
     const base = Math.max(0, s.alt - s.com);
     set('alt', s.alt >= 10000 ? (s.alt / 1000).toFixed(0) : s.alt >= 1000 ? (s.alt / 1000).toFixed(1) : base.toFixed(0));
     set('alt-u', s.alt >= 1000 ? 'km' : 'm');
-    const f = clamp(s.prop / s.spec.propCap, 0, 1);
-    $('lox').style.transform = `scaleX(${f})`; $('ch4').style.transform = `scaleX(${clamp(f * 1.015, 0, 1)})`;
-    $('fuel').classList.toggle('low', s.prop < s.spec.propCap * (booster ? 0.08 : 0.25));
-    set('prop', `${(s.prop / 1000).toFixed(0)} t`);
+    const f = clamp(s.prop / s.propStart, 0, 1);
+    $('prop-bar').style.transform = `scaleX(${f})`;
+    $('fuel').classList.toggle('low', s.prop < s.propStart * (booster ? 0.08 : 0.25));
+    set('prop', `${(s.prop / 1000).toFixed(0)} t left`);
     s.engines.forEach((e, i) => this.ownDots[i]?.classList.toggle('lit', e.level > 0.05));
 
-    set('vs', `${s.vs < 0 ? '−' : '+'}${Math.abs(s.vs).toFixed(Math.abs(s.vs) < 20 ? 1 : 0)}`);
-    set('hs', s.hs.toFixed(s.hs < 20 ? 1 : 0));
+    set('vs', `${s.vs < 0 ? '−' : '+'}${Math.abs(s.vs).toFixed(Math.abs(s.vs) < 20 ? 1 : 0)} m/s`);
+    set('hs', `${s.hs.toFixed(s.hs < 20 ? 1 : 0)} m/s`);
     const T = Math.abs(s.met), hh = Math.floor(T / 3600), mm = Math.floor(T / 60) % 60, ss = Math.floor(T) % 60, p2 = (n: number) => String(n).padStart(2, '0');
     set('clock', `T+${p2(hh)}:${p2(mm)}:${p2(ss)}`);
-    set('warp', warp > 1 ? `${warp}× time` : demo ? 'Autopilot demo' : '');
+    set('warp', warp > 1 ? `${warp}× time` : '');
+    $('auto').classList.toggle('on', pilot !== null);
 
     // throttle
     const pw = s.ignited ? powerOf(s.input.throttle, s.spec.minThrottle) : 0;
-    $('thr').style.transform = `scaleY(${s.input.throttle})`;
-    $('gauge').classList.toggle('lit', s.ignited);
     set('thr-n', s.ignited ? `${Math.round(pw * 100)}%` : 'Off');
     const n = s.spec.groups[s.group - 1].length;
+    set('lit', String(s.lit));
     set('twr', ((n * powerOf(s.input.throttle, s.spec.minThrottle) * s.spec.thrustSL) / (s.mass * 9.807)).toFixed(2));
     for (const [el, m] of this.modes) el.classList.toggle('on', s.sas && s.mode === m);
     $('groups').querySelectorAll('button').forEach((b) => b.classList.toggle('on', +(b.dataset.g ?? 0) === s.group));
@@ -97,12 +109,10 @@ export class Hud {
 
     if (booster) {
       const o = s.other;
-      set('o-speed', Math.round(o.speed * 3.6).toLocaleString('en-US')); set('o-alt', (o.alt / 1000).toFixed(0));
-      $('o-lox').style.transform = `scaleX(${o.prop})`; $('o-ch4').style.transform = `scaleX(${o.prop})`;
-      for (const d of this.otherDots) d.classList.toggle('lit', s.t > 0.8);
+      set('o-speed', `${Math.round(o.speed * 3.6).toLocaleString('en-US')} km/h`); set('o-alt', `${(o.alt / 1000).toFixed(0)} km`);
     } else {
       set('aoa', `${((s.mode === 'belly' ? s.aoa : Math.acos(clamp(new Vector3(0, 1, 0).applyQuaternion(s.q).dot(s.va) / Math.max(s.va.length(), 1), -1, 1))) / DEG).toFixed(0)}°`);
-      set('mach', s.mach.toFixed(s.mach < 10 ? 1 : 0)); set('gload', s.gLoad.toFixed(1));
+      set('mach', s.mach.toFixed(s.mach < 10 ? 1 : 0)); set('gload', `${s.gLoad.toFixed(1)} g`);
       $('heat').style.transform = `scaleX(${clamp(s.heat, 0, 1)})`;
       $('shield').style.transform = `scaleX(${clamp(1 - s.heatDamage, 0, 1)})`;
       $('shield').style.background = s.heatDamage > 0.5 ? BAD : s.heatDamage > 0.15 ? WARN : '';
@@ -113,13 +123,14 @@ export class Hud {
     if (close) this.arms(s, c, viewAz); else this.impact(s, viewAz);
     this.markers(s, cam, camPos, close);
     this.slow -= dt;
-    if (this.slow <= 0) { this.slow = 0.15; set('hint', this.guidance && !demo ? this.hint(s, close) : ''); }
+    if (this.slow <= 0) { this.slow = 0.15; set('hint', s.finished ? '' : pilot !== null ? `Autopilot: ${pilot}` : this.guidance ? this.hint(s, close) : ''); }
   }
 
   // --- side panel: impact point, then the arms ----------------------------------------------------
 
   private impact(s: Sim, az: number) {
-    const [x, w, h] = fit($<HTMLCanvasElement>('panel')), cx = w / 2, cy = h / 2, R = Math.min(w, h) / 2 - 12;
+    const [x, w, h] = fit($<HTMLCanvasElement>('panel')), cx = w / 2 - 8, cy = h / 2, R = Math.min(w, h) / 2 - 14;
+    this.dial(x, cx, cy, R + 12);
     const p = s.pred; if (!p) return;
     const rad = (d: number) => (Math.log10(1 + d / 25) / Math.log10(1 + 4e5 / 25)) * R;
     const sn = Math.sin(az), cs = Math.cos(az);
@@ -130,7 +141,7 @@ export class Hud {
     x.strokeStyle = 'rgba(255,255,255,.2)'; x.lineWidth = 1; x.font = '500 11px "Barlow Semi Condensed", sans-serif'; x.fillStyle = 'rgba(255,255,255,.55)'; x.textAlign = 'left'; x.textBaseline = 'middle';
     for (const [d, t] of [[100, '100 m'], [1000, '1 km'], [10000, '10'], [100000, '100']] as [number, string][]) { x.beginPath(); x.arc(cx, cy, rad(d), 0, 7); x.stroke(); x.fillText(t, cx + 3, cy - rad(d) + 7); }
     x.beginPath(); x.moveTo(cx - R, cy); x.lineTo(cx + R, cy); x.moveTo(cx, cy - R); x.lineTo(cx, cy + R); x.strokeStyle = 'rgba(255,255,255,.12)'; x.stroke();
-    const [nx, ny] = at(0, -1e6), nl = Math.hypot(nx - cx, ny - cy); x.textAlign = 'center'; x.fillStyle = '#fff'; x.fillText('N', cx + ((nx - cx) / nl) * (R + 6), cy + ((ny - cy) / nl) * (R + 6));
+    const [nx, ny] = at(0, -1e6), nl = Math.hypot(nx - cx, ny - cy); x.textAlign = 'center'; x.fillStyle = '#fff'; x.fillText('N', cx + ((nx - cx) / nl) * (R + 5), cy + ((ny - cy) / nl) * (R + 5));
     const ex = p.x - p.aimX, ez = p.z - p.aimZ, miss = Math.hypot(ex, ez);
     // vehicle
     const g = groundXZ(s.pos), [vx, vy] = at(g.x - p.aimX, g.z - p.aimZ);
@@ -141,30 +152,38 @@ export class Hud {
     if (!last || Math.hypot(last[0] - ix, last[1] - iy) > 2) { this.trail.push([ix, iy]); if (this.trail.length > 40) this.trail.shift(); }
     x.beginPath(); this.trail.forEach(([a, b], i) => (i ? x.lineTo(a, b) : x.moveTo(a, b))); x.strokeStyle = 'rgba(255,255,255,.3)'; x.lineWidth = 1.2; x.stroke();
     x.strokeStyle = col; x.lineWidth = 2.2; x.beginPath(); x.arc(ix, iy, 5.5, 0, 7); x.moveTo(ix - 10, iy); x.lineTo(ix + 10, iy); x.moveTo(ix, iy - 10); x.lineTo(ix, iy + 10); x.stroke();
-    x.strokeStyle = '#ff5fd2'; x.lineWidth = 2; x.strokeRect(cx - 5, cy - 5, 10, 10);
+    x.strokeStyle = '#f58bd8'; x.lineWidth = 2; x.strokeRect(cx - 5, cy - 5, 10, 10);
     this.side('Impact point', miss < 25 ? 'On target' : `${fmtDist(miss)} ${compass(ex, ez)} of target`, col,
       s.vs < 0 || s.spec.kind === 'ship' ? `Lands in ${Math.round(p.tImpact)} s` : s.node.length() > 3 ? `Boostback ${s.node.length().toFixed(0)} m/s to go` : `Lands in ${Math.round(p.tImpact)} s`);
+  }
+
+  private dial(x: CanvasRenderingContext2D, cx: number, cy: number, r: number) {
+    x.fillStyle = 'rgba(4,8,13,.5)'; x.strokeStyle = 'rgba(255,255,255,.28)'; x.lineWidth = 1;
+    x.beginPath(); x.arc(cx, cy, r - 1, 0, 7); x.fill(); x.stroke();
   }
 
   private arms(s: Sim, c: Vector3, az: number) {
     const [x, w, h] = fit($<HTMLCanvasElement>('panel'));
     const near = Math.hypot(c.x - TOWER.catchX, c.z), span = clamp(near * 1.25, 30, 330), k = (Math.min(w, h) / 2 - 8) / span;
     const cx = w / 2 - 8, cy = h / 2, sn = Math.sin(az), cs = Math.cos(az);
+    this.dial(x, cx, cy, Math.min(w, h) / 2 - 2);
+    x.save(); x.beginPath(); x.arc(cx, cy, Math.min(w, h) / 2 - 3, 0, 7); x.clip();
     const at = (e: number, z: number): [number, number] => { e -= TOWER.catchX; return [cx + (cs * e + sn * z) * k, cy - (sn * e - cs * z) * k]; };
     const path = (pts: [number, number][], shut = false) => { x.beginPath(); pts.forEach((p, i) => { const [a, b] = at(...p); if (i) x.lineTo(a, b); else x.moveTo(a, b); }); if (shut) x.closePath(); };
     x.fillStyle = 'rgba(255,255,255,.22)'; path([[-6, -6], [6, -6], [6, 6], [-6, 6]], true); x.fill();
     const t = s.tower; x.lineWidth = Math.max(2, 1.8 * k); x.strokeStyle = t.state === 'open' ? 'rgba(255,255,255,.7)' : t.state === 'closing' ? WARN : GOOD; x.lineCap = 'round';
     for (const i of [0, 1] as const) { const d = i ? 1 : -1, a = t.angle[i]; path([[TOWER.hingeX, d * TOWER.hingeZ], [TOWER.hingeX + TOWER.armLength * Math.cos(a), d * (TOWER.hingeZ + TOWER.armLength * Math.sin(a))]]); x.stroke(); }
-    const [tx, ty] = at(TOWER.catchX, 0); x.strokeStyle = '#ff5fd2'; x.lineWidth = 1.6; x.beginPath(); x.arc(tx, ty, Math.max(4.5 * k, 4), 0, 7); x.stroke();
+    const [tx, ty] = at(TOWER.catchX, 0); x.strokeStyle = '#f58bd8'; x.lineWidth = 1.6; x.beginPath(); x.arc(tx, ty, Math.max(4.5 * k, 4), 0, 7); x.stroke();
     const off = near, col = rate(off, 3, 8), [vx, vy] = at(c.x, c.z), r = Math.max(4.5 * k, 4);
     x.strokeStyle = col; x.fillStyle = 'rgba(255,255,255,.14)'; x.lineWidth = 2.2; x.beginPath(); x.arc(vx, vy, r, 0, 7); x.fill(); x.stroke();
     const p0 = s.pin(0), p1 = s.pin(1); path([[p0.x, p0.z], [p1.x, p1.z]]); x.lineWidth = 3; x.stroke();
-    const [ax, ay] = at(c.x + s.vel.x * 2, c.z + s.vel.z * 2); x.strokeStyle = '#d7f03c'; x.lineWidth = 2; x.beginPath(); x.moveTo(vx, vy); x.lineTo(ax, ay); x.stroke(); x.beginPath(); x.arc(ax, ay, 2.6, 0, 7); x.fillStyle = '#d7f03c'; x.fill();
+    const [ax, ay] = at(c.x + s.vel.x * 2, c.z + s.vel.z * 2); x.strokeStyle = '#dff26a'; x.lineWidth = 2; x.beginPath(); x.moveTo(vx, vy); x.lineTo(ax, ay); x.stroke(); x.beginPath(); x.arc(ax, ay, 2.6, 0, 7); x.fillStyle = '#dff26a'; x.fill();
+    x.restore();
     // height tape beside the plan view
     const dy = c.y - t.railY, H = h - 24, top = 12, hgt = (v: number) => top + H * (1 - clamp((Math.sign(v) * Math.sqrt(Math.abs(v)) + 3.2) / 20.5, 0, 1));
-    x.strokeStyle = 'rgba(255,255,255,.35)'; x.lineWidth = 1; x.beginPath(); x.moveTo(w - 12, top); x.lineTo(w - 12, top + H); for (const v of [0, 25, 100, 300]) { x.moveTo(w - 17, hgt(v)); x.lineTo(w - 7, hgt(v)); } x.stroke();
-    x.fillStyle = '#ff5fd2'; x.fillRect(w - 20, hgt(0) - 1.5, 16, 3);
-    x.fillStyle = rate(s.vs, dy < 30 ? 4.5 : 12 + dy * 0.3, dy < 30 ? 6.5 : 25 + dy * 0.6); x.beginPath(); x.moveTo(w - 14, hgt(dy)); x.lineTo(w - 24, hgt(dy) - 5); x.lineTo(w - 24, hgt(dy) + 5); x.fill();
+    x.strokeStyle = 'rgba(255,255,255,.35)'; x.lineWidth = 1; x.beginPath(); x.moveTo(w - 5, top); x.lineTo(w - 5, top + H); for (const v of [0, 25, 100, 300]) { x.moveTo(w - 9, hgt(v)); x.lineTo(w - 1, hgt(v)); } x.stroke();
+    x.fillStyle = '#f58bd8'; x.fillRect(w - 11, hgt(0) - 1.5, 11, 3);
+    x.fillStyle = rate(s.vs, dy < 30 ? 4.5 : 12 + dy * 0.3, dy < 30 ? 6.5 : 25 + dy * 0.6); x.beginPath(); x.moveTo(w - 6, hgt(dy)); x.lineTo(w - 15, hgt(dy) - 5); x.lineTo(w - 15, hgt(dy) + 5); x.fill();
     const roll = Math.abs(s.rollError / DEG), tilt = s.tilt / DEG;
     const bad = roll > 15 ? `Roll ${roll.toFixed(0)}° off` : tilt > 8 && dy < 40 ? `Tilt ${tilt.toFixed(0)}°` : '';
     this.side('Catch', `${off.toFixed(off < 20 ? 1 : 0)} m off centre`, col, bad || `Pins ${Math.abs(dy).toFixed(0)} m ${dy >= 0 ? 'above' : 'below'} the rails`);
@@ -191,7 +210,7 @@ export class Hud {
     };
     x.font = '500 13px "Barlow Semi Condensed", sans-serif'; x.textAlign = 'center'; x.shadowColor = 'rgba(0,0,0,.9)'; x.shadowBlur = 4;
     const t = put(TOWER.catchX, close ? TOWER.railY : 100, 0);
-    if (t && t.d > 420) { x.strokeStyle = x.fillStyle = '#ff5fd2'; x.lineWidth = 1.8; x.strokeRect(t.x - 7, t.y - 7, 14, 14); x.fillText(`Tower ${fmtDist(t.d)}`, t.x, t.y - 14); }
+    if (t && t.d > 420) { x.strokeStyle = x.fillStyle = '#f58bd8'; x.lineWidth = 1.8; x.strokeRect(t.x - 7, t.y - 7, 14, 14); x.fillText(`Tower ${fmtDist(t.d)}`, t.x, t.y - 14); }
     const p = s.pred;
     if (p && Math.hypot(p.x, p.z) < 60000 && s.alt < 45000 && !close) {
       const i = put(p.x, 2, p.z);
@@ -223,7 +242,7 @@ export class Hud {
         if (p.burnIn < 9) return p.burnIn > 0.2 ? `Landing burn in ${p.burnIn.toFixed(1)} s: 13 engines (2), then Space` : 'Light the engines now: Space';
         return s.alt < 32e3 ? 'Steer the impact point with W A S D. Engines off, the booster slides away from its lean' : 'Press 5 for retrograde. Fins bite below 40 km';
       }
-      if (s.group > 1) return s.vs > -80 ? 'Press 1: down to 3 engines' : 'Braking. Press 6 for upright, lean to steer';
+      if (s.group > 1) return s.vs > -80 ? 'Press 1: down to 3 engines' : s.mode === 'up' ? 'Braking. Lean with W A S D to steer' : 'Braking. Press 6 for upright, then lean to steer';
     } else {
       if (s.mach > 1.05 && s.alt > 15e3) return Math.abs(p.x - p.aimX) > 1500 || Math.abs(p.z - p.aimZ) > 1500 ? 'W to fly further, S to fall shorter, A and D to bank towards the target' : 'On course. Small corrections keep it there';
       if (!s.ignited) {

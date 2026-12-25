@@ -17,7 +17,7 @@ const qi = new Quaternion();
 /** KSP-style ball: the centre is where the nose points, blue is sky, brown is ground. */
 export function drawNavball(canvas: HTMLCanvasElement, s: Sim, showNode: boolean) {
   const [c, w, h] = fit(canvas);
-  const cx = w / 2, cy = h / 2, R = Math.min(w, h) / 2 - 7;
+  const cx = w / 2, cy = h / 2, R = Math.min(w, h) / 2 - 17;
   qi.copy(s.q).invert();
   const up = upAt(s.pos), north = new Vector3(0, 0, -1).addScaledVector(up, up.z).normalize(), east = new Vector3().crossVectors(north, up);
   // body axes to screen: nose towards the viewer, belly down, pilot's right to the right
@@ -27,7 +27,7 @@ export function drawNavball(canvas: HTMLCanvasElement, s: Sim, showNode: boolean
   c.save();
   c.beginPath(); c.arc(cx, cy, R, 0, 7); c.clip();
   const u = view(up), tilt = Math.hypot(u.x, u.y);
-  const sky = '#1f6fb5', ground = '#7a4f2b';
+  const sky = '#3a5f80', ground = '#5d4a3a';
   c.fillStyle = tilt < 1e-3 && u.z < 0 ? ground : sky; c.fillRect(0, 0, w, h);
   if (tilt >= 1e-3) {
     // ground half: visible arc of the horizon closed around the rim on the down side
@@ -50,8 +50,8 @@ export function drawNavball(canvas: HTMLCanvasElement, s: Sim, showNode: boolean
     for (const d of pts) { const p = view(d); if (p.z > 0.02) { const [x, y] = P(p); if (on) c.lineTo(x, y); else c.moveTo(x, y); on = true; } else on = false; }
     c.strokeStyle = `rgba(255,255,255,${a})`; c.lineWidth = lw; c.stroke();
   };
-  for (let e = -80; e <= 80; e += 10) line(Array.from({ length: 73 }, (_, i) => dir(e * DEG, i * 5 * DEG)), e === 0 ? 0.95 : e % 30 === 0 ? 0.42 : 0.16, e === 0 ? 1.8 : 1);
-  for (let a = 0; a < 360; a += 45) line(Array.from({ length: 33 }, (_, i) => dir((-80 + i * 5) * DEG, a * DEG)), a % 90 === 0 ? 0.42 : 0.16, 1);
+  for (let e = -80; e <= 80; e += 10) line(Array.from({ length: 73 }, (_, i) => dir(e * DEG, i * 5 * DEG)), e === 0 ? 0.9 : e % 30 === 0 ? 0.34 : 0.1, e === 0 ? 1.8 : 1);
+  for (let a = 0; a < 360; a += 45) line(Array.from({ length: 33 }, (_, i) => dir((-80 + i * 5) * DEG, a * DEG)), a % 90 === 0 ? 0.34 : 0.1, 1);
   c.font = '600 11px "Barlow Semi Condensed", sans-serif'; c.textAlign = 'center'; c.textBaseline = 'middle';
   const text = (t: string, d: Vector3, a = 0.9) => { const p = view(d); if (p.z > 0.25) { const [x, y] = P(p); c.fillStyle = `rgba(255,255,255,${a})`; c.fillText(t, x, y); } };
   ['N', '45', 'E', '135', 'S', '225', 'W', '315'].forEach((t, i) => text(t, dir(5 * DEG, i * 45 * DEG)));
@@ -78,13 +78,17 @@ export function drawNavball(canvas: HTMLCanvasElement, s: Sim, showNode: boolean
     }
     c.stroke(); c.restore();
   };
-  if (s.speed > 2) { mark(s.va, '#d7f03c', 'pro'); mark(s.va.clone().negate(), '#d7f03c', 'retro'); }
-  mark(new Vector3(-s.pos.x, 90 - s.pos.y, -s.pos.z), '#ff5fd2', 'tower');
-  if (showNode && s.node.length() > 2) mark(s.node, '#53b8ff', 'node');
+  if (s.speed > 2) { mark(s.va, '#dff26a', 'pro'); mark(s.va.clone().negate(), '#dff26a', 'retro'); }
+  mark(new Vector3(-s.pos.x, 90 - s.pos.y, -s.pos.z), '#f58bd8', 'tower');
+  if (showNode && s.node.length() > 2) mark(s.node, '#8fd0ff', 'node');
 
   // fixed nose reticle
-  c.strokeStyle = '#ffa52e'; c.lineWidth = 2.6; c.lineCap = 'round'; c.beginPath();
+  c.strokeStyle = '#ffb547'; c.lineWidth = 2.6; c.lineCap = 'round'; c.beginPath();
   c.moveTo(cx - 26, cy); c.lineTo(cx - 11, cy); c.lineTo(cx, cy + 8); c.lineTo(cx + 11, cy); c.lineTo(cx + 26, cy); c.stroke();
-  c.beginPath(); c.arc(cx, cy, 1.6, 0, 7); c.fillStyle = '#ffa52e'; c.fill();
-  c.strokeStyle = 'rgba(255,255,255,.55)'; c.lineWidth = 1.5; c.beginPath(); c.arc(cx, cy, R, 0, 7); c.stroke();
+  c.beginPath(); c.arc(cx, cy, 1.6, 0, 7); c.fillStyle = '#ffb547'; c.fill();
+  // throttle runs up the left of the ball
+  const a0 = Math.PI * 0.72, sweep = Math.PI * 0.56;
+  c.lineWidth = 4; c.lineCap = 'butt';
+  c.strokeStyle = 'rgba(255,255,255,.22)'; c.beginPath(); c.arc(cx, cy, R + 11, a0, a0 + sweep); c.stroke();
+  c.strokeStyle = s.ignited ? '#ffb547' : 'rgba(255,255,255,.6)'; c.beginPath(); c.arc(cx, cy, R + 11, a0, a0 + sweep * Math.max(s.input.throttle, 0.012)); c.stroke();
 }

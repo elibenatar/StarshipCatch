@@ -68,3 +68,17 @@ describe('flyable from the keyboard', () => {
         expect(`${s.outcome} ${s.crashReason}`).toBe('caught ');
       });
 });
+
+describe('autopilot key', () => {
+  it('toggles, and any flight key hands control back', () => {
+    for (const k of Object.keys(on)) on[k] = [];
+    const sim = new Sim({ scenario: 'booster' }); let auto = false;
+    const input = new Input(() => sim, (a) => { if (a.type === 'autopilot') auto = !auto; }, () => auto);
+    input.enabled = true;
+    send('keydown', 'Backquote'); expect(auto).toBe(true);
+    send('keydown', 'KeyV'); send('keydown', 'Period'); expect(auto).toBe(true); // camera and time are not flight keys
+    send('keydown', 'KeyW'); expect(auto).toBe(false);
+    send('keydown', 'Backquote'); send('keydown', 'Digit2'); expect(auto).toBe(false); expect(sim.group).toBe(2);
+    send('keydown', 'Backquote'); send('keydown', 'Backquote'); expect(auto).toBe(false);
+  });
+});

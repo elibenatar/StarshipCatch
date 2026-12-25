@@ -3,7 +3,7 @@ import {
   altitude, atmosphere, clamp, DEG, fieldAccel, groundXZ, mulberry32, SHORELINE_X, smoothstep, upAt, Wind,
   type Air, type WindLevel,
 } from './world.ts';
-import { BOOSTER, boosterCdA, finEff, powerOf, SHIP, shipCdA, type VehicleKind, type VehicleSpec } from './specs.ts';
+import { BOOSTER, boosterCdA, finEff, FUEL, powerOf, SHIP, shipCdA, type FuelMargin, type VehicleKind, type VehicleSpec } from './specs.ts';
 import { PAD1, Tower, TOWER } from './tower.ts';
 import { predict, type Prediction } from './predict.ts';
 import { scoreCatch, type CatchReport } from './score.ts';
@@ -27,7 +27,7 @@ export interface Inputs {
 
 export interface EngineState { level: number; on: boolean; delay: number }
 
-export interface SimOptions { scenario: VehicleKind; wind?: WindLevel; seed?: number }
+export interface SimOptions { scenario: VehicleKind; wind?: WindLevel; seed?: number; fuel?: FuelMargin }
 
 export const DT = 1 / 120;
 const HOT_STAGE = 2.6;
@@ -51,6 +51,7 @@ export class Sim {
   readonly w = new Vector3();
   prop: number;
   readonly propStart: number;
+  readonly fuel: FuelMargin;
   readonly engines: EngineState[];
 
   // pilot state
@@ -109,13 +110,14 @@ export class Sim {
   private flags = new Set<string>();
 
   constructor(readonly opts: SimOptions) {
+    this.fuel = opts.fuel ?? 'extra';
     this.rng = mulberry32(opts.seed ?? 1);
     this.wind = new Wind(opts.wind ?? 'breezy', this.rng);
     this.spec = opts.scenario === 'booster' ? BOOSTER : SHIP;
     this.engines = this.spec.engines.map(() => ({ level: 0, on: false, delay: 0 }));
     const j = () => this.rng() * 2 - 1;
     if (opts.scenario === 'booster') {
-      this.met = 144; this.prop = this.spec.propCap; this.separated = false;
+      this.met = 144; this.prop = FUEL[this.fuel][opts.scenario]; this.separated = false;
       const gamma = 31 * DEG;
       this.place(57_000 + j() * 900, 65_000, 500 + j() * 500);
       upAt(this.pos, v1);
@@ -131,7 +133,7 @@ export class Sim {
       o.pos.copy(this.pointAt(this.spec.length));
       o.vel.copy(this.vel);
     } else {
-      this.met = 80_960; this.prop = this.spec.propCap;
+      this.met = 80_960; this.prop = FUEL[this.fuel][opts.scenario];
       this.place(-478_000 + j() * 9000, 60_500, j() * 9000);
       upAt(this.pos, v1);
       const aim = v2.set(-this.pos.x, 0, -this.pos.z + j() * 6000).addScaledVector(v1, -v2.dot(v1)).normalize();
@@ -151,7 +153,7 @@ export class Sim {
   /** A vehicle already resting on the arms, for the menu scene. */
   static parked(scenario: VehicleKind, wind: WindLevel = 'calm'): Sim {
     const s = new Sim({ scenario, wind });
-    s.prop = s.spec.propCap * 0.08;
+    s.prop = s.propStart * 0.08;
     s.separated = true; s.ignited = false; s.outcome = 'caught'; s.pred = null;
     for (const e of s.engines) { e.on = false; e.level = 0; }
     s.q.setFromRotationMatrix(m1.makeBasis(new Vector3(0, 0, -1), new Vector3(0, 1, 0), new Vector3(1, 0, 0)));
@@ -203,7 +205,9 @@ export class Sim {
   /** Lean at full stick: generous while fast, fine near the hover so a key tap is a nudge. */
   get stickTilt() {
     const fine = 0.28 + 0.013 * Math.max(0, this.wind.speed - 7); // a strong wind needs more to lean into
-    return this.spec.tiltMax * (fine + (1 - fine) * smoothstep(14, 55, this.speed));
+    // and more again when drifting fast sideways, so a bad approach can still be stopped
+    const more = Math.max(smoothstep(14, 55, this.speed), 0.75 * smoothstep(5, 11, this.hs));
+    return this.spec.tiltMax * (fine + (1 - fine) * more);
   }
   get finished() { return this.outcome !== 'flying'; }
 
@@ -653,7 +657,7 @@ export class Sim {
       if (this.vel.length() < 0.35 && this.w.length() < 0.03 && this.lit === 0 && this.pinLoad[0] > 0 && this.pinLoad[1] > 0) this.settleT += dt; else this.settleT = 0;
       if (this.settleT > 1.2 && this.outcome === 'flying') {
         this.outcome = 'caught'; this.endT = this.t;
-        this.report = scoreCatch({ ...this.touch, v: this.touchV, propLeft: this.prop / this.propStart, wind: this.wind.level, kind: s.kind });
+        this.report = scoreCatch({ ...this.touch, v: this.touchV, propLeft: this.prop / this.propStart, fuel: this.fuel, wind: this.wind.level, kind: s.kind });
         this.events.push({ type: 'caught' });
         this.say(s.kind === 'booster' ? 'Super Heavy caught' : 'Starship caught');
       }
