@@ -12,14 +12,27 @@ const VIEWS: Record<'booster' | 'ship', CameraName[]> = {
 
 const wrap = (a: number) => Math.atan2(Math.sin(a), Math.cos(a));
 
-/** Owns the view: a mouse-orbit chase camera plus fixed and onboard shots. */
+/** Straight down is allowed; straight up is not, since the ground is in the way. */
+const LOW = -80 * DEG, TOP = 90 * DEG;
+
+/**
+ * Owns the view: a chase camera plus fixed and onboard shots.
+ *
+ * The chase camera frames the flight by itself until the mouse takes it. From then on it is a free camera: heading and
+ * elevation are held against the horizon, whatever the vehicle does, until it is recentred.
+ */
 export class Cameras {
   index = 0;
   readonly pos = new Vector3();
   readonly fwd = new Vector3(0, 0, -1);
-  private yaw = 0; private pitch = 12 * DEG; private zoom = 1;
+  /** Where the mouse has put the view, or null while the camera frames itself. */
+  private free: { az: number; el: number } | null = null;
+  /** The view as shown, which glides after the above. Headings run on past a full turn, so easing never goes the long way. */
+  private vAz = 0; private vEl = 0.2;
+  private zoom = 1; private vZoom = 1; private orbiting = false;
+  /** Lowest elevation that keeps the camera above ground. */
+  private floor = LOW;
   private az = 0; private el = 0.2; private fresh = true;
-  private readonly focus = new Vector3();
   private shakeT = 0;
   /** Heading the camera looks along, for view-relative steering. */
   viewAz = 0;
@@ -27,12 +40,14 @@ export class Cameras {
   constructor(el: HTMLElement) {
     let drag = false;
     el.addEventListener('pointerdown', (e) => { drag = true; el.setPointerCapture(e.pointerId); });
+    el.addEventListener('contextmenu', (e) => e.preventDefault()); // either button turns the view
     el.addEventListener('pointerup', () => { drag = false; });
     el.addEventListener('pointercancel', () => { drag = false; });
     el.addEventListener('pointermove', (e) => {
-      if (!drag) return;
-      this.yaw = wrap(this.yaw + e.movementX * 0.0052);
-      this.pitch = clamp(this.pitch + e.movementY * 0.0042, -75 * DEG, 85 * DEG);
+      if (!drag || !this.orbiting) return;
+      const f = this.free ??= { az: this.vAz, el: this.vEl };
+      f.az += e.movementX * 0.0052;
+      f.el = clamp(f.el + e.movementY * 0.0042, this.floor, TOP);
     });
     el.addEventListener('wheel', (e) => { e.preventDefault(); this.zoom = clamp(this.zoom * Math.exp(e.deltaY * 0.0011), 0.35, 9); }, { passive: false });
   }
@@ -49,7 +64,8 @@ export class Cameras {
   }
   /** The view from the departing ship only makes sense until it has gone. */
   private shipNear(s: Sim) { return s.t < 60 && s.other.pos.distanceTo(s.pos) < 30000; }
-  recentre() { this.yaw = 0; this.pitch = 0; this.zoom = 1; }
+  /** Hand the view back to the camera, which glides to its own framing. */
+  recentre() { this.free = null; this.zoom = 1; }
   cut() { this.fresh = true; }
   reset() { this.index = 0; this.recentre(); this.cut(); }
 
@@ -74,7 +90,8 @@ export class Cameras {
     return [lerp(128, 270 - 24 * smoothstep(1200, 3500, s.alt), k) * DEG, lerp(13, s.alt < 1200 ? lerp(4, 20, clamp(s.alt / 1200, 0, 1)) : 20, k) * DEG];
   }
 
-  update(s: Sim, cam: PerspectiveCamera, dt: number, menuOrbit = -1) {
+  /** dt runs with the flight; `hand` is the time by which the mouse is followed, which goes on in a pause. */
+  update(s: Sim, cam: PerspectiveCamera, dt: number, menuOrbit = -1, hand = dt) {
     this.kind = s.spec.kind;
     if (this.name === 'Ship' && !this.shipNear(s)) { this.index = 0; this.fresh = true; }
     const booster = s.spec.kind === 'booster', name = this.name;
@@ -83,9 +100,16 @@ export class Cameras {
     let fov = 46;
     let camUp = up.clone();
     const [az0, el0] = this.auto(s);
-    if (this.fresh) { this.az = az0; this.el = el0; this.focus.copy(mid); this.fresh = false; }
+    const cut = this.fresh; this.fresh = false;
+    if (cut) { this.az = az0; this.el = el0; }
     this.az = wrap(this.az + wrap(az0 - this.az) * Math.min(1, dt * 0.55));
     this.el += (el0 - this.el) * Math.min(1, dt * 0.55);
+    const follow = cut ? 1 : 1 - Math.exp(-hand * (this.free ? 22 : 4));
+    // nearest turn of the camera's own heading, or exactly what the mouse asked for
+    const toAz = this.free ? this.free.az : this.vAz + wrap(this.az - this.vAz), toEl = this.free ? this.free.el : clamp(this.el, LOW, TOP);
+    this.vAz += (toAz - this.vAz) * follow; this.vEl += (toEl - this.vEl) * follow;
+    this.vZoom *= Math.pow(this.zoom / this.vZoom, cut ? 1 : 1 - Math.exp(-hand * 14));
+    this.orbiting = menuOrbit < 0 && (name === 'Chase' || s.outcome === 'crashed');
 
     if (menuOrbit >= 0) {
       // slow drift on the sunlit side, framed so the tower stands clear of the menu column
@@ -96,23 +120,25 @@ export class Cameras {
     }
 
     if (name === 'Chase' || s.outcome === 'crashed') {
-      const az = this.az + this.yaw, el = clamp(this.el + this.pitch, -80 * DEG, 88 * DEG);
-      const d = (booster ? 138 : 112) * this.zoom;
+      const az = this.vAz, d = (booster ? 138 : 112) * this.vZoom;
+      // near the ground, stop at its surface instead of sinking in
+      this.floor = s.alt < 5000 ? Math.max(LOW, Math.asin(clamp((3 - mid.y) / d, -1, 1))) : LOW;
+      const el = Math.max(this.vEl, this.floor);
       const e = new Vector3(1, 0, 0).addScaledVector(up, -up.x).normalize(), n = new Vector3().crossVectors(up, e);
       const f = new Vector3().addScaledVector(n, Math.cos(az)).addScaledVector(e, Math.sin(az));
-      this.focus.copy(mid);
       this.pos.copy(mid).addScaledVector(f, -Math.cos(el) * d).addScaledVector(up, Math.sin(el) * d);
-      if (this.pos.y < 3 && s.alt < 5000) this.pos.y = 3;
+      // level by construction: the camera's own up leans over with it, so nothing special happens straight above
+      camUp = up.clone().multiplyScalar(Math.cos(el)).addScaledVector(f, Math.sin(el));
       // aim a little low so the flight display does not cover the vehicle
       this.look(mid.addScaledVector(up, -0.075 * d), camUp, cam, fov, s, dt);
-      this.viewAz = az;
+      this.viewAz = wrap(az);
     } else if (name === 'Flap' || name === 'Ship') {
       // out at the tip of a forward flap, looking back along the hull: belly below, Earth beyond
       const q = booster ? s.other.q : s.q, at = booster ? s.other.pos : s.pointAt(0, new Vector3());
       this.pos.set(-8.3, 44.6, 1.6).applyQuaternion(q).add(at);
       const to = new Vector3(booster ? -4.2 : -5.8, 0, booster ? 5.2 : 8.8).applyQuaternion(q).add(at);
       this.look(to, new Vector3(...(booster ? [0.35, 0, -1] : [0.75, 0, -0.65]) as [number, number, number]).applyQuaternion(q), cam, 80, s, dt);
-      this.viewAz = this.az + this.yaw;
+      this.viewAz = wrap(this.vAz);
       cam.near = 0.25; cam.updateProjectionMatrix();
     } else if (name === 'Onboard') {
       const R = s.spec.radius;
@@ -121,14 +147,14 @@ export class Cameras {
       this.pos.copy(local.applyQuaternion(s.q)).add(s.pos);
       camUp = new Vector3(0, 0, -1).applyQuaternion(s.q);
       this.look(at.applyQuaternion(s.q).add(s.pos), camUp, cam, 74, s, dt);
-      this.viewAz = this.az + this.yaw;
+      this.viewAz = wrap(this.vAz);
     } else {
       const spot = { Tower: new Vector3(10.6, 148.4, -6.6), Ground: new Vector3(DUNE_CAM.x, this.dunes ? duneHeight(DUNE_CAM.x, DUNE_CAM.z) + 1.9 : 5, DUNE_CAM.z), Drone: new Vector3(128, 152, 138) }[name as 'Tower' | 'Ground' | 'Drone'];
       this.pos.copy(spot);
       const d = mid.distanceTo(spot), size = s.spec.length;
       fov = clamp((2 * Math.atan((size * (name === 'Tower' ? 1.1 : 1.5)) / 2 / d)) / DEG, 0.35, name === 'Tower' ? 78 : 52);
       if (name === 'Drone' && d < 420) { const k = smoothstep(420, 160, d); mid.lerp(new Vector3(14, 108, 0), k * 0.5); fov = lerp(fov, 46, k); }
-      this.look(mid, new Vector3(0, 1, 0), cam, fov * clamp(this.zoom, 0.35, 2.5), s, dt * 0.4);
+      this.look(mid, new Vector3(0, 1, 0), cam, fov * clamp(this.vZoom, 0.35, 2.5), s, dt * 0.4);
       this.viewAz = Math.atan2(this.fwd.x, -this.fwd.z);
     }
   }

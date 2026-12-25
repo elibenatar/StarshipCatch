@@ -39,6 +39,7 @@ There are three graphics levels. High Quality adds a clear winter landscape with
 | V, C, drag, scroll | Camera (chase, onboard, ship or flap, tower, ground, drone), recentre, orbit, zoom |
 | Esc, Backspace, H | Pause, restart, hide the display |
 
+Dragging the chase camera makes it a free camera: it holds its heading and elevation against the horizon until C hands it back.
 In retrograde and upright modes, W A S D lean the vehicle relative to the way the camera is looking.
 In bellyflop mode, W and S change angle of attack, A and D bank or turn, Q and E slip sideways.
 

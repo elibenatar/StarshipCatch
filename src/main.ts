@@ -126,7 +126,8 @@ class Game {
   private quality() {
     this.pipe.setQuality(this.setup.quality);
     this.view.setShadow(this.pipe.q.shadow); this.view.setExtreme(this.pipe.extreme); this.view.setUltra(this.pipe.ultra);
-    if (this.pipe.ultra) this.view.prime(); // compile its effects now, not at the first ignition this.cams.dunes = this.pipe.extreme;
+    if (this.pipe.ultra) this.view.prime(); // compile its effects now, not at the first ignition
+    this.cams.dunes = this.pipe.extreme;
     this.pipe.dynScale = 1;
   }
 
@@ -220,7 +221,7 @@ class Game {
       if (s.finished && !this.shown && s.t - s.endT > (s.outcome === 'caught' ? 3.2 : 4)) { this.shown = true; this.results(); }
     }
     const simDt = this.state === 'pause' ? 0 : dt * (flying ? this.warp : 1);
-    this.cams.update(s, this.pipe.camera, this.state === 'pause' ? 0.0001 : dt, this.state === 'menu' ? this.menuT : -1);
+    this.cams.update(s, this.pipe.camera, this.state === 'pause' ? 0.0001 : dt, this.state === 'menu' ? this.menuT : -1, dt);
     this.view.hullCam = this.cams.hull;
     this.view.update(s, simDt, this.cams.pos, this.cams.fwd);
     this.pipe.sunVisible += ((this.view.sunClear(s, this.cams.pos) ? 1 : 0) - this.pipe.sunVisible) * Math.min(1, dt * 14);
