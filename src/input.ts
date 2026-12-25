@@ -7,6 +7,7 @@ export type Action =
 const AXES: Record<string, ['pitch' | 'yaw' | 'roll', number]> = {
   KeyW: ['pitch', 1], KeyS: ['pitch', -1], KeyD: ['yaw', 1], KeyA: ['yaw', -1], KeyE: ['roll', 1], KeyQ: ['roll', -1],
 };
+const UP = ['KeyR', 'ShiftLeft', 'ShiftRight'], DOWN = ['KeyF', 'ControlLeft'];
 /** SAS modes on the number row, after the three engine groups. */
 export const MODE_KEYS = (kind: 'booster' | 'ship'): [string, SasMode, string][] => [
   ['4', 'hold', 'Hold'], ['5', 'retro', 'Retrograde'], ['6', 'up', 'Upright'],
@@ -45,12 +46,15 @@ export class Input {
     }
     if (!s || s.finished) return;
     // touching any flight control hands the vehicle back to the player
-    if (this.onAuto() && (c in AXES || /^(Digit[1-8]|Space|Key[RFZXTG]|Shift(Left|Right)|ControlLeft)$/.test(c))) this.act({ type: 'autopilot' });
+    if (this.onAuto() && (c in AXES || /^(Digit[1-8]|Key[RFZXTG]|Shift(Left|Right)|ControlLeft)$/.test(c))) this.act({ type: 'autopilot' });
     if (/^Digit[1-3]$/.test(c)) return s.setGroup(+c[5]);
     if (/^Digit[4-8]$/.test(c)) return s.setMode(MODE_KEYS(s.spec.kind)[+c[5] - 4][1]);
-    if (c === 'Space') return s.ignited ? s.cut() : s.ignite();
-    if (c === 'KeyX') return s.cut();
-    if (c === 'KeyZ') { s.input.throttle = 1; return; }
+    // As in KSP, the throttle is the ignition: opening it lights the engines, closing it shuts them down.
+    if (c === 'KeyZ') { s.input.throttle = 1; return s.ignite(); }
+    if (c === 'KeyX') return this.cut(s);
+    if (UP.includes(c)) return this.open(s);
+    // held down it rests at minimum thrust, so a hover is not lost by accident; a fresh press cuts
+    if (DOWN.includes(c) && s.ignited && s.input.throttle <= 0.001) return this.cut(s);
     if (c === 'KeyT') return s.toggleSas();
     if (c === 'KeyG') s.rcs = !s.rcs;
   }
@@ -64,8 +68,20 @@ export class Input {
       this.stick[a] += clamp(want[a] - this.stick[a], -r, r);
       s.input[a] = this.stick[a];
     }
-    const t = (this.down.has('KeyR') || this.down.has('ShiftLeft') || this.down.has('ShiftRight') ? 1 : 0) - (this.down.has('KeyF') || this.down.has('ControlLeft') ? 1 : 0);
+    const held = (keys: string[]) => (keys.some((k) => this.down.has(k)) ? 1 : 0), up = held(UP);
+    if (up && !s.ignited) this.open(s);
+    const t = up - held(DOWN);
     s.input.throttle = clamp(s.input.throttle + t * dt * 0.62, 0, 1);
+  }
+  private open(s: Sim) {
+    if (s.ignited) return;
+    s.input.throttle = 0;
+    s.ignite();
+  }
+  private cut(s: Sim) {
+    for (const k of UP) this.down.delete(k);
+    s.cut();
+    if (!s.ignited) s.input.throttle = 0;
   }
   release() { this.down.clear(); this.stick.pitch = this.stick.yaw = this.stick.roll = 0; }
 }

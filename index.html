@@ -43,30 +43,31 @@
 </div>
 
 <main id="menu" hidden>
-  <form id="setup">
+  <div class="pitch">
     <h1>Starship Catch</h1>
-    <fieldset class="missions"><legend class="sr">Mission</legend>
-      <label><input type="radio" name="scenario" value="booster" checked><span><b>Catch the booster</b><small>Hot staging at 65 km. Flip, burn back, land on the arms. <em data-best="booster"></em></small></span></label>
-      <label><input type="radio" name="scenario" value="ship"><span><b>Catch the ship</b><small>Re-entry at 60 km. Bellyflop, flip, land on the arms. <em data-best="ship"></em></small></span></label>
-    </fieldset>
-    <div class="opts">
+    <p>Fly the booster or the ship home to the tower arms at Starbase.</p>
+    <form id="setup">
+      <fieldset class="missions"><legend class="sr">Mission</legend>
+        <label><input type="radio" name="scenario" value="booster" checked><span><b>Catch the booster</b>Hot staging at 65 km. Flip, burn back and settle Super Heavy on the arms. About 5 minutes. <em data-best="booster"></em></span></label>
+        <label><input type="radio" name="scenario" value="ship"><span><b>Catch the ship</b>Re-entry at 60 km. Bellyflop, flip and settle Starship on the arms. About 7 minutes. <em data-best="ship"></em></span></label>
+      </fieldset>
       <fieldset class="seg"><legend>Propellant</legend>
         <label><input type="radio" name="fuel" value="real"><span>Realistic</span></label><label><input type="radio" name="fuel" value="extra" checked><span>Extra</span></label><label><input type="radio" name="fuel" value="plenty"><span>Generous</span></label>
-      </fieldset>
-      <fieldset class="seg"><legend>Wind</legend>
-        <label><input type="radio" name="wind" value="calm" checked><span>Calm</span></label><label><input type="radio" name="wind" value="breezy"><span>Breezy</span></label><label><input type="radio" name="wind" value="strong"><span>Strong</span></label>
       </fieldset>
       <fieldset class="seg"><legend>Time of day</legend>
         <label><input type="radio" name="tod" value="dawn" checked><span>Dawn</span></label><label><input type="radio" name="tod" value="midday"><span>Midday</span></label><label><input type="radio" name="tod" value="sunset"><span>Sunset</span></label><label><input type="radio" name="tod" value="night"><span>Night</span></label>
       </fieldset>
+      <fieldset class="seg"><legend>Wind</legend>
+        <label><input type="radio" name="wind" value="calm" checked><span>Calm</span></label><label><input type="radio" name="wind" value="breezy"><span>Breezy</span></label><label><input type="radio" name="wind" value="strong"><span>Strong</span></label>
+      </fieldset>
       <fieldset class="seg"><legend>Graphics</legend>
         <label><input type="radio" name="quality" value="low"><span>Low</span></label><label><input type="radio" name="quality" value="medium"><span>Medium</span></label><label><input type="radio" name="quality" value="high" checked><span>High</span></label><label><input type="radio" name="quality" value="ultra"><span>Ultra</span></label>
       </fieldset>
-      <label class="seg check"><span class="lab">Coaching</span><input type="checkbox" name="guidance" checked><span>Show hints and target markers</span></label>
-    </div>
-    <div class="go"><button type="button" class="main" id="fly">Fly</button><button type="button" id="demo">Watch the autopilot</button><button type="button" id="keys" class="plain" aria-expanded="false" aria-controls="controls">Controls</button></div>
-    <section class="controls" id="controls" hidden></section>
-  </form>
+      <label class="check"><input type="checkbox" name="guidance" checked><span>Show coaching and target markers</span></label>
+      <div class="go"><button type="button" class="main" id="fly">Fly</button><button type="button" id="demo">Watch the autopilot</button></div>
+    </form>
+  </div>
+  <section class="controls" id="controls"></section>
   <footer>Terrain from Copernicus Sentinel-2 data and ESA WorldCover 2021 (CC BY 4.0). Unofficial fan project, not affiliated with SpaceX.</footer>
 </main>
 

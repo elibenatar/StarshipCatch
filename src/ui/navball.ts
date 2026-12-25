@@ -90,5 +90,5 @@ export function drawNavball(canvas: HTMLCanvasElement, s: Sim, showNode: boolean
   const a0 = Math.PI * 0.72, sweep = Math.PI * 0.56;
   c.lineWidth = 4; c.lineCap = 'butt';
   c.strokeStyle = 'rgba(255,255,255,.22)'; c.beginPath(); c.arc(cx, cy, R + 11, a0, a0 + sweep); c.stroke();
-  c.strokeStyle = s.ignited ? '#ffb547' : 'rgba(255,255,255,.6)'; c.beginPath(); c.arc(cx, cy, R + 11, a0, a0 + sweep * Math.max(s.input.throttle, 0.012)); c.stroke();
+  c.strokeStyle = '#ffb547'; c.beginPath(); c.arc(cx, cy, R + 11, a0, a0 + sweep * (s.ignited ? Math.max(s.input.throttle, 0.02) : 0)); c.stroke();
 }

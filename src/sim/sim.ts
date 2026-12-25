@@ -236,7 +236,7 @@ export class Sim {
     if (this.ignited) this.applyGroup();
   }
   ignite() {
-    if (this.ignited || this.finished || !this.separated || this.prop <= 0) return;
+    if (this.ignited || this.finished || !this.separated || this.prop <= 0 || this.bothT > 0.2) return;
     this.ignited = true;
     this.applyGroup();
     this.events.push({ type: 'ignition', n: this.spec.groups[this.group - 1].length });

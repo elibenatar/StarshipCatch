@@ -23,8 +23,8 @@ It needs WebGL 2 and is meant for a computer with a dedicated graphics card. Res
 | Key | Action |
 | --- | --- |
 | W A S D, Q E | Pitch and yaw, roll |
-| R F (or Shift), Z | Throttle up and down, full throttle |
-| Space, X | Light or cut the engines, cut |
+| R (or Shift), Z | Throttle up, full throttle. Either one lights the engines |
+| F, X | Throttle down, cut. F stops at minimum thrust; press it again to cut |
 | 1 2 3 | Engine group: 3, 13 or 33 on the booster; 1, 2 or 3 on the ship |
 | 4 5 6 7 8 | SAS: hold, retrograde, upright, boostback or bellyflop, prograde |
 | T, G | SAS on or off, RCS on or off |

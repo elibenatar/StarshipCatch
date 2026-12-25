@@ -20,8 +20,8 @@ const store = {
 };
 
 const CONTROLS: [string, string[]][] = [
-  ['Pitch and yaw', ['W', 'A', 'S', 'D']], ['Roll', ['Q', 'E']], ['Throttle up, down', ['R', 'F']], ['Full throttle', ['Z']],
-  ['Light or cut engines', ['Space']], ['Engine groups', ['1', '2', '3']], ['SAS modes', ['4', '…', '8']], ['SAS, RCS on or off', ['T', 'G']],
+  ['Pitch and yaw', ['W', 'A', 'S', 'D']], ['Roll', ['Q', 'E']], ['Throttle up, down', ['R', 'F']], ['Full throttle, cut engines', ['Z', 'X']],
+  ['Engine groups', ['1', '2', '3']], ['SAS modes', ['4', '…', '8']], ['SAS, RCS on or off', ['T', 'G']],
   ['Autopilot on or off', ['`']], ['Time warp', [',', '.']], ['Change camera, recentre', ['V', 'C']], ['Orbit and zoom', ['Drag', 'Scroll']], ['Pause, restart', ['Esc', 'Backspace']], ['Hide display', ['H']],
 ];
 
@@ -96,7 +96,6 @@ class Game {
     for (const id of ['quit', 'r-menu']) $(id).addEventListener('click', () => this.toMenu());
     $('result').addEventListener('keydown', (e) => { if (e.key === 'Enter' && e.target === $('result')) this.begin(this.demo); });
     $('full').addEventListener('click', () => void this.fullscreen());
-    $('keys').addEventListener('click', () => { const c = $('controls'); c.hidden = !c.hidden; $('keys').setAttribute('aria-expanded', String(!c.hidden)); if (!c.hidden) c.scrollIntoView({ block: 'nearest' }); });
     const vol = $<HTMLInputElement>('volume');
     this.sound.volume = store.get('volume', 0.7); vol.value = String(this.sound.volume);
     vol.addEventListener('input', () => { this.sound.setVolume(+vol.value); store.set('volume', +vol.value); });

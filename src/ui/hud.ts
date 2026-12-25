@@ -231,7 +231,7 @@ export class Hud {
         if (dv > 25) {
           const off = Math.acos(clamp(nose.dot(s.node) / dv, -1, 1)) / DEG;
           if (off > 25) return s.mode === 'node' ? 'Flipping to the boostback heading' : 'Flip around: press 7 to hold the blue boostback marker, or fly it with S';
-          if (!s.ignited) return 'Space to light the engines';
+          if (!s.ignited) return 'Throttle up with Z or R to light the engines';
           if (s.group < 2 && dv > 120) return 'Press 2 for 13 engines, Z for full throttle';
           return dv < 160 ? 'Ease off with F. Cut with X as the impact point reaches the target' : 'Boostback burn. Watch the impact point come home';
         }
@@ -239,14 +239,14 @@ export class Hud {
         return s.mode === 'up' || s.mode === 'retro' ? 'Coasting. Press . to speed up time' : 'Press 6 to stand upright for the fall';
       }
       if (!s.ignited) {
-        if (p.burnIn < 9) return p.burnIn > 0.2 ? `Landing burn in ${p.burnIn.toFixed(1)} s: 13 engines (2), then Space` : 'Light the engines now: Space';
+        if (p.burnIn < 9) return p.burnIn > 0.2 ? `Landing burn in ${p.burnIn.toFixed(1)} s: 13 engines (2), then Z` : 'Light the engines now: Z';
         return s.alt < 32e3 ? 'Steer the impact point with W A S D. Engines off, the booster slides away from its lean' : 'Press 5 for retrograde. Fins bite below 40 km';
       }
       if (s.group > 1) return s.vs > -80 ? 'Press 1: down to 3 engines' : s.mode === 'up' ? 'Braking. Lean with W A S D to steer' : 'Braking. Press 6 for upright, then lean to steer';
     } else {
       if (s.mach > 1.05 && s.alt > 15e3) return Math.abs(p.x - p.aimX) > 1500 || Math.abs(p.z - p.aimZ) > 1500 ? 'W to fly further, S to fall shorter, A and D to bank towards the target' : 'On course. Small corrections keep it there';
       if (!s.ignited) {
-        if (p.burnIn < 9) return p.burnIn > 0.2 ? `Flip in ${p.burnIn.toFixed(1)} s: 3 engines (3), low throttle, Space, then 6 for upright` : 'Flip now: Space, then 6';
+        if (p.burnIn < 9) return p.burnIn > 0.2 ? `Flip in ${p.burnIn.toFixed(1)} s: 3 engines (3), tap R to light them low, then 6 for upright` : 'Flip now: tap R, then 6';
         if (Math.abs(s.lift.x + 1) > 0.35 && s.alt < 16e3) return 'Hold A or D to turn the nose west, towards the tower';
         return 'Bellyflop. W and S slide it forwards and back, Q and E sideways. Press . to speed up time';
       }
