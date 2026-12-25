@@ -1,1 +1,46 @@
-# StarshipCatch
+# Starship Catch
+
+A 3D flight simulator that runs in the browser. Fly Super Heavy or Starship back to the Pad 2 tower at Starbase and set it down on the arms, by hand, from the keyboard.
+
+- **Catch the booster.** Starts at hot staging, 65 km up. Flip, burn back, steer the fall with the grid fins, light 13 engines, drop to 3 and slide between the arms.
+- **Catch the ship.** Starts in re-entry at 60 km and Mach 14. Manage range with angle of attack and bank, bellyflop, flip, and catch.
+
+## Run it
+
+```bash
+npm install
+npm run dev
+```
+
+`npm run build` writes a static site to `dist/`. It uses relative paths, so any static host works. `npm test` flies the scenarios headlessly.
+
+It needs WebGL 2 and is meant for a computer with a dedicated graphics card. Resolution drops automatically if the frame rate does.
+
+## Controls
+
+| Key | Action |
+| --- | --- |
+| W A S D, Q E | Pitch and yaw, roll |
+| R F (or Shift), Z | Throttle up and down, full throttle |
+| Space, X | Light or cut the engines, cut |
+| 1 2 3 | Engine group: 3, 13 or 33 on the booster; 1, 2 or 3 on the ship |
+| 4 5 6 7 8 | SAS: hold, retrograde, upright, boostback or bellyflop, prograde |
+| T, G | SAS on or off, RCS on or off |
+| , . | Time warp |
+| V, C, drag, scroll | Camera, recentre, orbit, zoom |
+| Esc, Backspace, H | Pause, restart, hide the display |
+
+In retrograde and upright modes, W A S D lean the vehicle relative to the way the camera is looking.
+In bellyflop mode, W and S change angle of attack, A and D bank or turn, Q and E slip sideways.
+
+## How it works
+
+- `src/sim` is the flight model, with no rendering code: a six-degree-of-freedom rigid body over a round, rotating Earth, the 1976 standard atmosphere, Mach-dependent drag, individual engines, wind, SAS, and contact with the tower arms. `autopilot.ts` flies through the same inputs a player has.
+- `src/render` traces the sky, sea, land and clouds in shaders and draws the vehicles, tower and exhaust on top.
+- `tools/build_terrain.py` rebuilds the terrain textures from public satellite data.
+
+Lengths, engine counts and thrust follow published Starship V3 figures. Dry masses, residual propellant and aerodynamic coefficients are not public, so those are estimates tuned until the flights matched flown timelines.
+
+## Credits
+
+Terrain contains modified Copernicus Sentinel data (2021, 2026) and ESA WorldCover 2021 (CC BY 4.0). Type is Barlow (OFL). Built with three.js. Unofficial fan project, not affiliated with SpaceX.

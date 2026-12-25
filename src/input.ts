@@ -1,0 +1,66 @@
+import type { SasMode, Sim } from './sim/sim.ts';
+import { clamp } from './sim/world.ts';
+
+export type Action =
+  | { type: 'pause' } | { type: 'restart' } | { type: 'camera' } | { type: 'recentre' } | { type: 'hud' } | { type: 'warp'; d: number };
+
+const AXES: Record<string, ['pitch' | 'yaw' | 'roll', number]> = {
+  KeyW: ['pitch', 1], KeyS: ['pitch', -1], KeyD: ['yaw', 1], KeyA: ['yaw', -1], KeyE: ['roll', 1], KeyQ: ['roll', -1],
+};
+/** SAS modes on the number row, after the three engine groups. */
+export const MODE_KEYS = (kind: 'booster' | 'ship'): [string, SasMode, string][] => [
+  ['4', 'hold', 'Hold'], ['5', 'retro', 'Retrograde'], ['6', 'up', 'Upright'],
+  kind === 'booster' ? ['7', 'node', 'Boostback'] : ['7', 'belly', 'Bellyflop'], ['8', 'pro', 'Prograde'],
+];
+
+export class Input {
+  private readonly down = new Set<string>();
+  private readonly stick = { pitch: 0, yaw: 0, roll: 0 };
+  enabled = false;
+
+  constructor(private readonly sim: () => Sim | null, private readonly act: (a: Action) => void) {
+    addEventListener('keydown', (e) => this.key(e));
+    addEventListener('keyup', (e) => this.down.delete(e.code));
+    addEventListener('blur', () => this.down.clear());
+  }
+
+  private key(e: KeyboardEvent) {
+    if (!this.enabled || e.metaKey || e.altKey) return;
+    const s = this.sim();
+    const c = e.code;
+    if (c in AXES || /^(Digit[1-8]|Space|Backspace|ShiftLeft|ShiftRight|ControlLeft|Comma|Period|Key[RFZXTGVCPH]|Escape)$/.test(c)) e.preventDefault();
+    this.down.add(c);
+    if (e.repeat || !s) return;
+    switch (c) {
+      case 'Escape': case 'KeyP': return this.act({ type: 'pause' });
+      case 'Backspace': return this.act({ type: 'restart' });
+      case 'KeyV': return this.act({ type: 'camera' });
+      case 'KeyC': return this.act({ type: 'recentre' });
+      case 'KeyH': return this.act({ type: 'hud' });
+      case 'Comma': return this.act({ type: 'warp', d: -1 });
+      case 'Period': return this.act({ type: 'warp', d: 1 });
+    }
+    if (s.finished) return;
+    if (/^Digit[1-3]$/.test(c)) return s.setGroup(+c[5]);
+    if (/^Digit[4-8]$/.test(c)) return s.setMode(MODE_KEYS(s.spec.kind)[+c[5] - 4][1]);
+    if (c === 'Space') return s.ignited ? s.cut() : s.ignite();
+    if (c === 'KeyX') return s.cut();
+    if (c === 'KeyZ') { s.input.throttle = 1; return; }
+    if (c === 'KeyT') return s.toggleSas();
+    if (c === 'KeyG') s.rcs = !s.rcs;
+  }
+
+  /** Turn held keys into smooth stick and throttle travel. */
+  update(dt: number, s: Sim) {
+    const want = { pitch: 0, yaw: 0, roll: 0 };
+    for (const [k, [a, v]] of Object.entries(AXES)) if (this.down.has(k)) want[a] += v;
+    for (const a of ['pitch', 'yaw', 'roll'] as const) {
+      const r = 10 * dt; // same speed both ways, so a short tap gives a proportionally small nudge
+      this.stick[a] += clamp(want[a] - this.stick[a], -r, r);
+      s.input[a] = this.stick[a];
+    }
+    const t = (this.down.has('KeyR') || this.down.has('ShiftLeft') || this.down.has('ShiftRight') ? 1 : 0) - (this.down.has('KeyF') || this.down.has('ControlLeft') ? 1 : 0);
+    s.input.throttle = clamp(s.input.throttle + t * dt * 0.62, 0, 1);
+  }
+  release() { this.down.clear(); this.stick.pitch = this.stick.yaw = this.stick.roll = 0; }
+}

@@ -1,0 +1,273 @@
+import { ATM } from './luts.ts';
+const f = (x: number) => { const s = x.toExponential(6); return s.includes('.') ? s : s.replace('e', '.0e'); };
+const v3 = (a: number[]) => `vec3(${a.map(f).join(',')})`;
+
+/** Sky, sea, land and clouds: everything that is not a mesh is ray traced from these functions. */
+export const SKY_COMMON = /* glsl */ `
+precision highp float;
+precision highp sampler3D;
+#define PI 3.14159265
+#define R_E ${f(ATM.R)}
+#define H_TOP ${f(ATM.top)}
+const vec3 RAY = ${v3(ATM.ray)};
+const vec3 OZO = ${v3(ATM.ozone)};
+const float MIE_S = ${f(ATM.mieS)};
+const float MIE_E = ${f(ATM.mieS + ATM.mieA)};
+
+uniform sampler2D tTrans, tMulti, tNoise;
+uniform sampler3D tNoise3;
+uniform vec3 uSun;          // unit vector to the sun
+uniform vec3 uSunE;         // sunlight above the atmosphere
+uniform vec3 uCam;          // camera, tower frame, m
+uniform vec3 uUp;           // local vertical at the camera
+uniform float uAlt;         // camera altitude, m
+uniform float uTime;
+uniform float uNight;       // 0 day .. 1 night
+uniform float uCover;       // cloud amount
+uniform vec2 uCloudDrift;
+uniform vec3 uFirePos;      // engine glow, tower frame
+uniform vec3 uFireCol;
+uniform float uFrame;
+
+vec3 transTo(float h, float mu) {
+  return texture(tTrans, vec2(sign(mu) * sqrt(abs(mu)) * 0.5 + 0.5, sqrt(clamp(h / H_TOP, 0.0, 1.0))) * vec2(255.0/256.0, 63.0/64.0) + vec2(0.5/256.0, 0.5/64.0)).rgb;
+}
+vec3 multiAt(float h, float mu) {
+  return texture(tMulti, vec2(mu * 0.5 + 0.5, sqrt(clamp(h / (H_TOP * 0.6), 0.0, 1.0))) * (31.0/32.0) + 0.5/32.0).rgb;
+}
+float ign(vec2 p) { return fract(52.9829189 * fract(dot(p, vec2(0.06711056, 0.00583715)))); }
+float hash21(vec2 p) { vec3 q = fract(vec3(p.xyx) * 0.1031); q += dot(q, q.yzx + 33.33); return fract((q.x + q.y) * q.z); }
+float hash31(vec3 p) { p = fract(p * 0.1031); p += dot(p, p.zyx + 31.32); return fract((p.x + p.y) * p.z); }
+
+// Height and local vertical a distance t along a ray, without subtracting two Earth radii.
+float heightAt(float muUp, float t) {
+  float r = R_E + uAlt;
+  float q = uAlt * (2.0 * R_E + uAlt) + t * t + 2.0 * r * muUp * t;
+  return q / (R_E + sqrt(max(R_E * R_E + q, 0.0)));
+}
+// Distance to the sphere at height H; x = near, y = far; negative means none.
+vec2 shell(float muUp, float H) {
+  float b = (R_E + uAlt) * muUp;
+  float c = (uAlt - H) * (2.0 * R_E + uAlt + H);
+  float d = b * b - c;
+  if (d < 0.0) return vec2(-1.0);
+  float s = sqrt(d);
+  float qv = b < 0.0 ? -b + s : -b - s;
+  float t0 = c / (abs(qv) < 1e-3 ? 1e-3 : qv), t1 = qv;
+  return vec2(min(t0, t1), max(t0, t1));
+}
+float groundHit(float muUp) {
+  if (muUp >= 0.0) return -1.0;
+  vec2 s = shell(muUp, 0.0);
+  return s.y < 0.0 ? -1.0 : max(s.x, 0.0);
+}
+// Surface distance east and south of the tower.
+vec2 surfaceXZ(vec3 p) {
+  float x2 = dot(p.xz, p.xz) / (R_E * R_E);
+  return p.xz * (1.0 + x2 * (1.0 / 6.0 + x2 * 0.075));
+}
+float phaseR(float c) { return 0.0596831 * (1.0 + c * c); }
+float hg(float c, float g) { float k = 1.0 - g * g; return k / (12.5663706 * pow(1.0 + g * g - 2.0 * g * c, 1.5)); }
+float phaseM(float c) { return hg(c, 0.78) * 0.85 + hg(c, 0.2) * 0.15; }
+
+// --- clouds ----------------------------------------------------------------------------------
+#define C_BOT 1150.0
+#define C_TOP 2500.0
+float cloudCover(vec2 xz) {
+  vec2 p = xz + uCloudDrift;
+  float a = texture(tNoise, p / 61000.0).r, b = texture(tNoise, p / 17000.0 + 0.37).g;
+  float c = textureLod(tNoise, p / 420000.0 + 0.11, 0.0).r;
+  float n = a * 0.44 + b * 0.27 + c * 0.55;
+  return smoothstep(1.04 - uCover, 1.30 - uCover, n);
+}
+float cloudDensity(vec3 p, float h, float lod) {
+  float y = (h - C_BOT) / (C_TOP - C_BOT);
+  if (y < 0.0 || y > 1.0) return 0.0;
+  float cov = cloudCover(p.xz);
+  if (cov < 0.01) return 0.0;
+  float prof = smoothstep(0.0, 0.09, y) * smoothstep(0.35 + 0.65 * cov, 0.12, y);
+  vec3 q = vec3(p.x + uCloudDrift.x, h, p.z + uCloudDrift.y);
+  vec4 n = textureLod(tNoise3, q / vec3(3300.0, 2400.0, 3300.0), lod);
+  float d = cov * prof - (1.0 - n.r) * 0.62;
+  if (d <= 0.0) return 0.0;
+  if (lod < 2.5) {
+    float e = textureLod(tNoise3, q / 610.0 + vec3(0.0, -uTime * 0.004, 0.0), lod).g;
+    d -= (1.0 - e) * 0.22 * (1.0 - y * 0.4);
+  }
+  return max(d, 0.0) * 0.055;
+}
+float cloudShadow(vec2 xz) {
+  vec2 p = xz + uSun.xz / max(uSun.y, 0.12) * 1600.0;
+  return 1.0 - 0.72 * smoothstep(0.35, 0.85, cloudCover(p));
+}
+`;
+
+/** Ground, sea and night lights for a view ray that reaches the surface. */
+export const GROUND = /* glsl */ `
+uniform sampler2D tL0, tL1, tL2, tM0, tM1, tM2;
+uniform float uPad; // floodlights
+vec3 decodeAlbedo(vec3 c) { return pow(c, vec3(2.2)) * 0.6; }
+vec4 noiseAt(vec2 p, vec2 gx, vec2 gy, float s) { return textureGrad(tNoise, p / s, gx / s, gy / s); }
+const mat2 M1 = mat2(0.809, 0.588, -0.588, 0.809), M2 = mat2(0.309, -0.951, 0.951, 0.309);
+// two rotated scales averaged, so the tile never lines up with itself
+vec4 noiseMix(vec2 p, vec2 gx, vec2 gy, float s) { return (noiseAt(M1 * p, M1 * gx, M1 * gy, s) + noiseAt(M2 * p + 31.0, M2 * gx, M2 * gy, s * 2.63)) * 0.5; }
+
+vec3 skyAmbient(float mu) {
+  vec3 m = multiAt(50.0, mu);
+  vec3 t = transTo(0.0, mu);
+  return uSunE * (m * 5.2 + t * vec3(0.018, 0.034, 0.068) * smoothstep(-0.1, 0.4, mu));
+}
+vec3 skyMirror(vec3 d, float mu) {
+  // cheap reflected sky: blue overhead, bright towards the horizon and the sun
+  float y = clamp(d.y, 0.0, 1.0), c = dot(d, uSun);
+  vec3 m = multiAt(50.0, mu), t = transTo(200.0, mu);
+  vec3 zen = m * 1.1 + t * vec3(0.012, 0.028, 0.066);
+  vec3 hor = m * 2.4 + t * vec3(0.05, 0.062, 0.075);
+  return uSunE * (mix(hor, zen, pow(y, 0.42)) + t * 0.02 * hg(c, 0.76));
+}
+
+vec3 shadeGround(vec3 rd, float t, vec2 g, vec2 gx, vec2 gy, bool rough) {
+  float r = max(abs(g.x), abs(g.y));
+  vec3 up = normalize(uCam + rd * t + vec3(0.0, R_E, 0.0));
+  // nested imagery, finest level that covers the point
+  vec2 u2 = (g - vec2(-300000.0, 0.0)) / 1310720.0 + 0.5, u1 = g / 163840.0 + 0.5, u0 = g / 20480.0 + 0.5;
+  float w2 = 1.0 - smoothstep(0.455, 0.497, max(abs(u2.x - 0.5), abs(u2.y - 0.5)));
+  float w1 = 1.0 - smoothstep(0.40, 0.49, max(abs(u1.x - 0.5), abs(u1.y - 0.5)));
+  float w0 = 1.0 - smoothstep(0.36, 0.49, max(abs(u0.x - 0.5), abs(u0.y - 0.5)));
+  vec3 alb = vec3(0.016, 0.043, 0.058); vec2 mask = vec2(1.0, 0.0);
+  if (w2 > 0.0) {
+    vec2 a = gx / 1310720.0, b = gy / 1310720.0;
+    alb = mix(alb, decodeAlbedo(textureGrad(tL2, u2, a, b).rgb), w2);
+    mask = mix(mask, textureGrad(tM2, u2, a, b).rg, w2);
+  } else if (g.x < -940000.0 || abs(g.y) > 640000.0 && g.x < 300000.0) {
+    // beyond the data: dry land with some variation
+    float n = texture(tNoise, g / 900000.0).r;
+    float land = smoothstep(0.42, 0.5, n + 0.12);
+    alb = mix(alb, mix(vec3(0.09, 0.10, 0.06), vec3(0.2, 0.16, 0.11), n), land); mask.x = 1.0 - land;
+  }
+  if (w1 > 0.0) {
+    vec2 a = gx / 163840.0, b = gy / 163840.0;
+    alb = mix(alb, decodeAlbedo(textureGrad(tL1, u1, a, b).rgb), w1);
+    mask = mix(mask, textureGrad(tM1, u1, a, b).rg, w1);
+  }
+  if (w0 > 0.0) {
+    vec2 a = gx / 20480.0, b = gy / 20480.0;
+    alb = mix(alb, decodeAlbedo(textureGrad(tL0, u0, a, b).rgb), w0);
+    mask = mix(mask, textureGrad(tM0, u0, a, b).rg, w0);
+  }
+  float px = max(length(gx), length(gy));
+  float water = smoothstep(0.35, 0.65, mask.x);
+  vec3 n = up;
+  if (!rough && px < 60.0) {
+    // procedural detail below the 10 m imagery
+    float k = 1.0 - water;
+    vec4 a = noiseMix(g, gx, gy, 71.0), b = noiseMix(g + 7.0, gx, gy, 419.0), c = noiseMix(g, gx, gy, 11.7);
+    alb *= mix(1.0, 0.30 + 0.95 * a.r + 0.55 * b.b, k * 0.75);
+    alb *= mix(1.0, 0.7 + 0.6 * c.g, k * 0.6 * smoothstep(1.2, 0.1, px));
+    // scrub on the darker, vegetated ground
+    float scrub = smoothstep(0.54, 0.66, a.b) * k * smoothstep(0.16, 0.07, alb.r);
+    alb = mix(alb, vec3(0.028, 0.038, 0.016), scrub * 0.75);
+    n = normalize(n + vec3(a.g - 0.5, 0.0, a.b - 0.5) * 0.35 * k * smoothstep(8.0, 0.3, px));
+  }
+  float mu = dot(up, uSun);
+  float shadow = rough ? 1.0 : cloudShadow(g);
+  vec3 sunL = uSunE * transTo(0.0, mu) * shadow;
+  vec3 amb = skyAmbient(mu) * mix(1.0, 0.75, 1.0 - shadow);
+  vec3 col = alb * (sunL * max(dot(n, uSun), 0.0) + amb) / PI;
+
+  if (water > 0.0) {
+    // wind sea: normals from drifting noise, widening into roughness with distance
+    float ripple = smoothstep(90.0, 0.4, px);
+    vec2 w = vec2(0.0);
+    if (!rough && ripple > 0.0) {
+      vec2 d1 = vec2(-0.8, 0.55) * uTime, d2 = vec2(-0.45, -0.9) * uTime;
+      vec4 a = noiseMix(g + d1 * 5.0, gx, gy, 97.0), b = noiseMix(g + d2 * 2.2, gx, gy, 31.0), c = noiseMix(g + d1 * 11.0, gx, gy, 383.0);
+      w = ((a.rg - 0.5) * 0.24 + (b.gb - 0.5) * 0.21 + (c.rg - 0.5) * 0.17) * ripple;
+    }
+    vec3 wn = normalize(up + vec3(w.x, 0.0, w.y));
+    vec3 v = -rd;
+    float nv = max(dot(wn, v), 0.03);
+    float fres = 0.02 + 0.98 * pow(1.0 - nv, 5.0);
+    fres *= mix(0.62, 1.0, ripple); // unresolved waves tilt towards the viewer at grazing angles
+    vec3 rdir = reflect(rd, wn); rdir.y = abs(rdir.y);
+    vec3 refl = skyMirror(rdir, mu) * mix(0.8, 1.0, shadow);
+    vec3 h = normalize(v + uSun);
+    float a2 = mix(0.018, 0.006, ripple), nh = max(dot(wn, h), 0.0);
+    float dd = nh * nh * (a2 - 1.0) + 1.0;
+    float spec = a2 / (PI * dd * dd) * 0.25 / max(nv, 0.15) * (0.02 + 0.98 * pow(1.0 - max(dot(v, h), 0.0), 5.0));
+    vec3 body = alb * (sunL * max(mu, 0.0) + amb) / PI;
+    vec3 wc = body * (1.0 - fres) + refl * fres + sunL * spec * max(mu, 0.0);
+    // surf along the beach by the pad
+    if (!rough && r < 9000.0) {
+      float sh = g.x - (690.0 + g.y * 0.085 + 9.0 * sin(g.y * 0.006));
+      float wav = noiseAt(g + vec2(uTime * 1.2, 0.0), gx, gy, 90.0).r;
+      float s1 = fract(sh / 46.0 + uTime * 0.045 + wav * 0.8);
+      float foam = smoothstep(0.82, 0.99, s1) * smoothstep(210.0, 20.0, sh) * smoothstep(-25.0, 8.0, sh) * smoothstep(0.35, 0.65, noiseAt(g, gx, gy, 14.0).r + wav * 0.3);
+      wc = mix(wc, 0.7 * (sunL * max(mu, 0.0) + amb) / PI, foam * 0.85 * smoothstep(9.0, 2.0, px) + 0.12 * smoothstep(2.0, 9.0, px) * smoothstep(210.0, 20.0, sh) * smoothstep(-25.0, 8.0, sh));
+    }
+    col = mix(col, wc, water);
+  }
+  // engine light and pad floodlights
+  vec3 P = vec3(g.x, 0.0, g.y);
+  vec3 L = uFirePos - P; float d2 = dot(L, L);
+  col += (alb * (1.0 - water) + 0.03 * water) / PI * uFireCol * max(L.y, 0.0) / (sqrt(d2) * (d2 + 400.0));
+  if (uNight > 0.0) {
+    vec2 q = g - vec2(110.0, 10.0);
+    col += alb * vec3(1.0, 0.86, 0.66) * uPad * exp(-dot(q, q) / 52000.0);
+    vec2 cell = floor(g / 55.0);
+    float spark = px < 55.0 ? step(0.74, hash21(cell)) * smoothstep(17.0, 3.0, length(fract(g / 55.0) * 55.0 - 27.5)) * 6.0 : 1.0;
+    spark = mix(spark, 0.55 + noiseAt(g, gx, gy, 2600.0).g * 0.9, smoothstep(12.0, 55.0, px));
+    vec3 lc = mix(vec3(1.0, 0.62, 0.28), vec3(1.0, 0.88, 0.7), hash21(cell + 3.0));
+    col += lc * mask.g * mask.g * spark * uNight * 0.055;
+  }
+  return col;
+}
+`;
+
+/** The full view: marches the air once, dropping clouds and surface in at the right depth. */
+export const SKY_MAIN = /* glsl */ `
+vec3 stars(vec3 d) {
+  vec3 p = d * 260.0, c = floor(p), f = fract(p) - 0.5;
+  float h = hash31(c);
+  if (h < 0.9935) return vec3(0.0);
+  float b = pow((h - 0.9935) / 0.0065, 3.0);
+  float s = smoothstep(0.32, 0.0, length(f - (vec3(hash31(c + 1.0), hash31(c + 2.0), hash31(c + 3.0)) - 0.5) * 0.4));
+  return mix(vec3(1.0, 0.8, 0.62), vec3(0.72, 0.84, 1.0), hash31(c + 9.0)) * s * (0.05 + b * 1.4) * 0.022;
+}
+// Light and transmittance along the view ray up to tMax. cloud = (premultiplied light, coverage), tc its distance.
+vec3 marchAir(vec3 rd, float muUp, float tMax, int N, float jitter, vec4 cloud, float tc, inout vec3 T) {
+  vec2 top = shell(muUp, H_TOP);
+  float t0 = uAlt > H_TOP ? max(top.x, 0.0) : 0.0;
+  float t1 = min(tMax, top.y);
+  vec3 L = vec3(0.0);
+  bool cl = cloud.a > 0.001;
+  if (top.y < 0.0 || t1 <= t0) { return L; }
+  float c = dot(rd, uSun), pr = phaseR(c), pm = phaseM(c);
+  float mu0 = dot(uUp, uSun), prev = t0, span = t1 - t0;
+  float ex = uAlt > 30000.0 && muUp < 0.0 ? 0.75 : 1.8; // concentrate samples where the air is dense
+  for (int i = 0; i < N; i++) {
+    float a = float(i + 1) / float(N);
+    float te = t0 + span * pow(a, ex), dt = te - prev;
+    float t = prev + dt * (0.3 + 0.4 * jitter);
+    if (cl && tc < te) { L += T * cloud.rgb; T *= 1.0 - cloud.a; cl = false; }
+    prev = te;
+    float h = max(heightAt(muUp, t), 0.0);
+    float mus = ((R_E + uAlt) * mu0 + t * c) / (R_E + h);
+    float dr = exp(-h / ${f(ATM.hr)}), dm = exp(-h / ${f(ATM.hm)}), dz = max(0.0, 1.0 - abs(h - 25000.0) / 15000.0);
+    vec3 ext = RAY * dr + MIE_E * dm + OZO * dz;
+    vec3 sc = RAY * dr * pr + MIE_S * dm * pm;
+    vec3 S = uSunE * (sc * transTo(h, mus) + (RAY * dr + MIE_S * dm) * multiAt(h, mus));
+    vec3 at = exp(-ext * dt);
+    L += T * S * (1.0 - at) / max(ext, vec3(1e-9));
+    T *= at;
+  }
+  if (cl) { L += T * cloud.rgb; T *= 1.0 - cloud.a; }
+  return L;
+}
+vec3 sunDisc(vec3 rd) {
+  float c = dot(rd, uSun);
+  float a = acos(clamp(c, -1.0, 1.0));
+  float x = a / 0.0068;
+  return x < 1.0 ? uSunE * 900.0 * sqrt(1.0 - 0.72 * x * x) : vec3(0.0);
+}
+`;
