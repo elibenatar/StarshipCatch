@@ -1,4 +1,5 @@
 import { Vector3 } from 'three';
+import { HOME } from './deorbit.ts';
 import { SHIP_ASCENT, VAC_FLOW, VAC_THRUST } from './specs.ts';
 import type { Sim } from './sim.ts';
 import { clamp, EARTH_SPIN, MU, R_EARTH, upAt } from './world.ts';
@@ -18,6 +19,16 @@ function motion(s: Sim) {
   const rise = v.dot(up); h.copy(v).addScaledVector(up, -rise); const along = h.length(); h.divideScalar(Math.max(along, 1));
   return { rise, along, r: R_EARTH + s.alt };
 }
+const side = new Vector3(), axis = EARTH_SPIN.clone().normalize();
+/**
+ * The orbit is tilted a touch north of due east, so that one turn of it later, when the Earth has carried Starbase along,
+ * the ship passes straight over the tower again. Returns the speed across that path, positive to its left.
+ */
+function stray(s: Sim) {
+  upAt(s.pos, up); side.set(0, 1, 0).applyAxisAngle(axis, EARTH_SPIN.length() * (HOME.down - s.met));
+  const ahead = side.dot(h); side.crossVectors(up, side); // points left of the path
+  return ahead < 0.05 || side.length() < 0.05 ? (side.set(0, 0, 0), 0) : v.dot(side.normalize());
+}
 const full = (s: Sim) => s.spec.groups[2].length === 6 ? s.spec.thrustVac * (3 + 3 * VAC_THRUST) : s.spec.thrustVac * 3;
 
 export interface Insertion { dir: Vector3; /** Seconds of burn left at full power, held to the easy limit. */ left: number; throttle: number; /** Speed still to add, m/s. */ gap: number; done: boolean }
@@ -31,7 +42,8 @@ export function insertion(s: Sim, dir = new Vector3()): Insertion {
   const sink = MU / (r * r) - (along * along) / r, T = Math.max(left, 1);
   const climb = T > 14 ? (6 * (TARGET.alt - s.alt)) / (T * T) - (4 * rise) / T : -rise / Math.max(T, 4);
   const sin = clamp((climb + sink) / a, -0.4, 0.82);
-  dir.copy(h).multiplyScalar(Math.sqrt(1 - sin * sin)).addScaledVector(up, sin).normalize();
+  const off = stray(s), over = clamp((-2.6 * off) / Math.max(T, 12) / a, -0.22, 0.22);
+  dir.copy(h).multiplyScalar(Math.sqrt(1 - sin * sin)).addScaledVector(up, sin).addScaledVector(side, over).normalize();
   const throttle = clamp((Math.min(1, EASY / (full(s) / s.mass)) * (left < 5 ? 0.6 : 1) - s.spec.minThrottle) / (1 - s.spec.minThrottle), 0, 1);
   return { dir, left, throttle, gap, done: gap <= 1.5 };
 }

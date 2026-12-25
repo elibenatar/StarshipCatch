@@ -91,10 +91,12 @@ kbd { font: 600 13px/1 'Barlow Semi Condensed', sans-serif; display: inline-grid
 h1 { margin: 0; font-size: clamp(38px, 5.4vw, 64px); font-weight: 700; line-height: 1; letter-spacing: -.01em; }
 .pitch > p { font-size: 19px; margin: 10px 0 22px; color: rgba(255, 255, 255, .86); }
 form { display: grid; gap: 15px; }
-.missions { display: grid; grid-template-columns: 1fr 1fr; gap: 8px; }
-.missions label { display: grid; }
+.missions { display: grid; grid-template-columns: repeat(6, minmax(0, 1fr)); gap: 8px; }
+.missions label { display: grid; } .missions .wide { grid-column: span 6; } .missions .half { grid-column: span 3; } .missions .third { grid-column: span 2; }
 .missions span { display: block; padding: 11px 15px; border: 1px solid var(--line); border-radius: 8px; background: rgba(8, 13, 20, .5); color: var(--dim); cursor: pointer; }
 .missions b { display: block; font-size: 21px; font-weight: 600; color: var(--ink); line-height: 1.25; }
+.missions .third span { padding-inline: 12px; }
+.missions .third b { font-size: 18px; }
 .missions em { font-style: normal; color: #8fe3b0; }
 .missions input:checked + span { border-color: #fff; background: rgba(255, 255, 255, .16); color: #fff; }
 input[type=radio] { position: absolute; opacity: 0; pointer-events: none; }

@@ -4,6 +4,7 @@ import { clamp, DEG, groundXZ } from '../sim/world.ts';
 import { TOWER } from '../sim/tower.ts';
 import { climbAngle, reserve, STACK } from '../sim/ascent.ts';
 import { insertion, TARGET } from '../sim/insertion.ts';
+import { pointing, untilBurn } from '../sim/guide.ts';
 import { drawMap, km } from './map.ts';
 import { powerOf, type EngineDef } from '../sim/specs.ts';
 import { MODE_KEYS } from '../input.ts';
@@ -50,7 +51,7 @@ export class Hud {
     this.ownDots = [...$('own-eng').querySelectorAll<SVGElement>('.en')];
     const rows: [string, string, 'text' | 'bar'][] = b
       ? [['Speed', 'o-speed', 'text'], ['Altitude', 'o-alt', 'text']]
-      : s.ascending ? [['High point', 'w-apo', 'text'], ['Low point', 'w-peri', 'text'], ['Speed to add', 'w-dv', 'text'], ['Load', 'w-g', 'text'], ['Super Heavy', 'w-mate', 'text'], ['Satellites', 'w-sats', 'text']]
+      : s.ascending ? [['High point', 'w-apo', 'text'], ['Low point', 'w-peri', 'text'], [s.orbitAt >= 0 ? 'Speed to lose' : 'Speed to add', 'w-dv', 'text'], ['Load', 'w-g', 'text'], ...(s.mate ? [['Super Heavy', 'w-mate', 'text'], ['Satellites', 'w-sats', 'text']] as [string, string, 'text'][] : [])]
       : [['Angle of attack', 'aoa', 'text'], ['Mach', 'mach', 'text'], ['Load', 'gload', 'text'], ['Heating', 'heat', 'bar'], ['Heat shield', 'shield', 'bar']];
     const dl = $('second'); dl.replaceChildren();
     const head = document.createElement('dd'); head.className = 'head'; head.id = 'o-head'; head.textContent = !b ? (s.ascending ? 'To orbit' : 'Re-entry') : s.stacked ? 'Starship, on top' : 'Starship, to orbit'; dl.append(head);
@@ -61,7 +62,7 @@ export class Hud {
     }
     this.stackedUp = s.stacked;
     const m = $('modes'); m.replaceChildren(); this.modes = [];
-    for (const [k, mode, label] of MODE_KEYS(s.spec.kind, s.stacked || s.ascending)) {
+    for (const [k, mode, label] of MODE_KEYS(s.spec.kind, s.stacked || s.ascending, s.orbitAt >= 0)) {
       const el = document.createElement('button');
       el.type = 'button'; el.tabIndex = -1;
       const kb = document.createElement('kbd'); kb.textContent = k; el.append(kb, label);
@@ -125,8 +126,8 @@ export class Hud {
       set('o-speed', `${Math.round(o.speed * 3.6).toLocaleString('en-US')} km/h`); set('o-alt', `${(o.alt / 1000).toFixed(0)} km`);
     } else if (s.ascending) {
       const o = s.orbit(), g = insertion(s).gap, m = s.mate;
-      set('w-apo', km(o.apo)); set('w-peri', km(o.peri)); set('w-dv', s.orbitAt >= 0 ? 'None' : `${Math.round(Math.max(g, 0)).toLocaleString('en-US')} m/s`); set('w-g', `${s.gLoad.toFixed(1)} g`);
-      set('w-sats', `${s.payload?.left ?? 0} aboard`); set('o-head', s.orbitAt >= 0 ? 'In orbit' : 'To orbit'); set('w-mate', !m ? '' : m.outcome === 'caught' ? 'Caught' : m.finished ? 'Lost' : m.alt > 45e3 || m.vs > 0 ? 'Flying home' : m.ignited ? 'Landing burn' : 'Falling to the tower');
+      set('w-apo', km(o.apo)); set('w-peri', km(o.peri)); set('w-dv', s.orbitAt >= 0 ? (s.payload?.done && s.way ? `${Math.round(Math.max(s.toSlow, 0))} m/s` : 'None') : `${Math.round(Math.max(g, 0)).toLocaleString('en-US')} m/s`); set('w-g', `${s.gLoad.toFixed(1)} g`);
+      if (m) set('w-sats', `${s.payload?.left ?? 0} aboard`); set('o-head', s.orbitAt < 0 ? 'To orbit' : s.way || !s.drop ? 'In orbit' : 'Coming home'); if (m) set('w-mate', m.outcome === 'caught' ? 'Caught' : m.finished ? 'Lost' : m.alt > 45e3 || m.vs > 0 ? 'Flying home' : m.ignited ? 'Landing burn' : 'Falling to the tower');
     } else {
       set('aoa', `${((s.mode === 'belly' ? s.aoa : Math.acos(clamp(new Vector3(0, 1, 0).applyQuaternion(s.q).dot(s.va) / Math.max(s.va.length(), 1), -1, 1))) / DEG).toFixed(0)}°`);
       set('mach', s.mach.toFixed(s.mach < 10 ? 1 : 0)); set('gload', `${s.gLoad.toFixed(1)} g`);
@@ -135,7 +136,7 @@ export class Hud {
       $('shield').style.background = s.heatDamage > 0.5 ? BAD : s.heatDamage > 0.15 ? WARN : '';
     }
 
-    drawNavball($<HTMLCanvasElement>('ball'), s, this.guidance && (booster || (s.ascending && s.orbitAt < 0)));
+    drawNavball($<HTMLCanvasElement>('ball'), s, this.guidance && (booster || (s.ascending && (s.orbitAt < 0 || pointing(s) !== null))));
     const c = s.pointAt(s.spec.catchY), close = s.separated && !s.ascending && Math.hypot(c.x - TOWER.catchX, c.z) < 330 && s.alt < 900;
     this.mapped(s);
     if (s.ascending) this.around(s); else if (close) this.arms(s, c, viewAz); else this.impact(s, viewAz);
@@ -147,13 +148,14 @@ export class Hud {
   /** The map is open. */
   map = false;
   private mapped(s: Sim) {
-    const c = $<HTMLCanvasElement>('map'), on = this.map && s.ascending; if (c.hidden === on) c.hidden = !on;
+    const c = $<HTMLCanvasElement>('map'), on = this.map && (s.ascending || s.home); if (c.hidden === on) c.hidden = !on;
     if (on) { const [x, w, h] = fit(c); x.clearRect(0, 0, w, h); drawMap(x, w, h, s, true); }
   }
   /** Side panel on the way to orbit: the Earth and the path round it. */
   private around(s: Sim) {
     const [x, w, h] = fit($<HTMLCanvasElement>('panel')); x.clearRect(0, 0, w, h); drawMap(x, w, h, s, false);
-    const o = s.orbit(), up = s.orbitAt >= 0, r = s.met - s.orbitAt;
+    const o = s.orbit(), up = s.orbitAt >= 0 && o.peri > 100e3, r = s.met - s.orbitAt;
+    if (s.orbitAt >= 0 && !up) { this.side('Way down', s.drop ? `Lands in ${Math.round(s.drop.t / 60)} min` : 'Slowing down', '', 'M opens the map'); return; }
     this.side(up ? 'In orbit' : 'Path', up ? `${km(o.peri)} by ${km(o.apo)}` : o.peri > 0 ? 'Nearly there' : 'Not in orbit yet', up ? GOOD : '', up ? (r > o.period ? `${(r / o.period).toFixed(1)} times round` : `Once round in ${Math.round(o.period / 60)} min`) : 'M opens the map');
   }
 
@@ -163,7 +165,7 @@ export class Hud {
     const [x, w, h] = fit($<HTMLCanvasElement>('panel')), cx = w / 2 - 8, cy = h / 2, R = Math.min(w, h) / 2 - 14;
     this.dial(x, cx, cy, R + 12);
     const p = s.pred; if (!p) { this.side(s.held ? 'On the pad' : 'In orbit', s.held ? 'Pad 2, Starbase' : '', '', s.held ? 'Impact point shows after liftoff' : ''); return; }
-    const rad = (d: number) => (Math.log10(1 + d / 25) / Math.log10(1 + 4e5 / 25)) * R;
+    const rad = (d: number) => Math.min(Math.log10(1 + d / 25) / Math.log10(1 + 4e5 / 25), 1.04) * R;
     const sn = Math.sin(az), cs = Math.cos(az);
     const at = (e: number, z: number): [number, number] => {
       const d = Math.hypot(e, z) || 1e-6, r = rad(d), r1 = (cs * e + sn * z) / d, f1 = (sn * e - cs * z) / d;
@@ -256,7 +258,13 @@ export class Hud {
 
   private orbitHint(s: Sim): string {
     const y = s.payload!;
-    if (s.orbitAt >= 0) return y.busy ? (y.done ? 'All away. The door is closing' : 'Press V for the payload camera, and again to ride along on a satellite') : !y.done ? 'In orbit. Press Space to open the payload door' : s.mate && !s.mate.finished ? 'All satellites are away. Time warp opens up once Super Heavy is home' : 'All satellites are away. Press . to speed up time, M for the map';
+    if (s.orbitAt >= 0 && y.done && !y.busy && !(s.mate && !s.mate.finished)) {
+      if (s.ignited) return s.toSlow < 0.7 ? 'Cut the engine with X' : 'Slowing down. Cut with X when the counter reaches zero';
+      if (!s.way) return s.drop ? 'On the way down. Press . to speed up time' : 'This orbit never passes near Starbase';
+      const w = untilBurn(s);
+      return w > 150 ? 'Next, home. Press . to speed up time until the burn, M for the map' : s.mode !== 'node' ? 'Press 7 to point the engines ahead' : s.group !== 1 ? 'Press 1 for one engine' : w > 0 ? 'Tap Shift when the counter reaches zero' : 'Tap Shift to light the engine';
+    }
+    if (s.orbitAt >= 0) return y.busy ? (y.done ? 'All away. The door is closing' : 'Press V for the payload camera, and again to ride along on a satellite') : !y.done ? 'In orbit. Press Space to open the payload door' : s.mate && !s.mate.finished ? 'All satellites are away. Time warp opens up once Super Heavy is home' : 'All satellites are away';
     const g = insertion(s), o = s.orbit();
     if (!s.ignited) return s.prop <= 0 ? 'Out of propellant, short of orbit' : o.peri > -200e3 ? 'Not quite an orbit. Light the engines again with Z' : 'Engines are off. Press Z';
     if (g.done || o.peri > TARGET.alt - 12e3) return 'That is an orbit. Cut the engines with X';
@@ -311,7 +319,9 @@ export class Hud {
       }
       if (s.group > 1) return s.vs > -80 ? 'Press 1: down to 3 engines' : s.mode === 'up' ? 'Braking. Lean with W A S D to steer' : 'Braking. Press 6 for upright, then lean to steer';
     } else {
-      if (s.mach > 1.05 && s.alt > 15e3) return Math.abs(p.x - p.aimX) > 1500 || Math.abs(p.z - p.aimZ) > 1500 ? 'W to fly further, S to fall shorter, A and D to bank towards the target' : 'On course. Small corrections keep it there';
+      if (s.home && s.dynP < 40) return 'Falling towards the air, belly first. Press . to speed up time';
+      const ok = s.home ? Math.max(1500, Math.hypot(s.pos.x, s.pos.z) * 0.012) : 1500;
+      if (s.mach > 1.05 && s.alt > 15e3) return Math.abs(p.x - p.aimX) > ok || Math.abs(p.z - p.aimZ) > ok ? 'W to fly further, S to fall shorter, A and D to bank towards the target' : s.home && s.alt > 55e3 ? 'On course. Small corrections keep it there. Press . to speed up time' : 'On course. Small corrections keep it there';
       if (!s.ignited) {
         if (p.burnIn < 9) return p.burnIn > 0.2 ? `Flip in ${p.burnIn.toFixed(1)} s: 3 engines (3), tap Shift to light them low, then 6 for upright` : 'Flip now: tap Shift, then 6';
         if (Math.abs(s.lift.x + 1) > 0.35 && s.alt < 16e3) return 'Hold A or D to turn the nose west, towards the tower';

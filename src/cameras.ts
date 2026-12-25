@@ -106,6 +106,8 @@ export class Cameras {
       // carried over from one vehicle to the other: slide across instead of jumping
       this.lag.copy(this.was.pointAt(this.was.spec.length * 0.5)).sub(s.pointAt(s.spec.length * 0.46)); this.index = 0; if (this.lag.length() > 1500) this.lag.set(0, 0, 0);
     } else if (this.fresh) this.lag.set(0, 0, 0);
+    // the same ship, turned from orbiting to landing: stay with the camera in use
+    if (s.home && this.kind === 'orbit') this.index = Math.max(0, VIEWS.ship.indexOf(this.name));
     this.was = s; this.lag.multiplyScalar(Math.exp(-hand * 1.6));
     this.kind = s.ascending ? 'orbit' : s.spec.kind;
     if (this.name === 'Ship' && !this.shipNear(s)) { this.index = 0; this.fresh = true; }

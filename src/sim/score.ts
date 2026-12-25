@@ -38,6 +38,20 @@ export function scoreCatch(c: CatchInput): CatchReport {
   return { ...c, offset, parts, total, grade };
 }
 
+const gradeOf = (t: number) => (t >= 930 ? 'S' : t >= 820 ? 'A' : t >= 680 ? 'B' : t >= 520 ? 'C' : 'D');
+/** The whole mission, pad to arms. land: how the catch went. */
+export function scoreMission(o: Omit<OrbitInput, 'propLeft'>, land: CatchReport): CatchReport {
+  const high = Math.max(Math.abs(o.peri - o.target), Math.abs(o.apo - o.target)) / 1e3;
+  const parts = [
+    { label: 'Orbit', value: `${(o.peri / 1e3).toFixed(0)} by ${(o.apo / 1e3).toFixed(0)} km`, max: 200, points: 200 * fall(high, 8, 110) },
+    { label: 'Super Heavy', value: o.booster === 'caught' ? 'Caught' : 'Lost', max: 200, points: o.booster === 'caught' ? 200 : 0 },
+    { label: 'Satellites', value: `${o.sats} of ${o.of} away`, max: 150, points: (150 * o.sats) / o.of },
+    { label: 'Starship', value: `${land.offset.toFixed(1)} m off centre, ${land.v.toFixed(1)} m/s`, max: 450, points: 0.45 * land.parts.reduce((s, p) => s + p.points, 0) },
+  ].map((p) => ({ ...p, points: Math.round(p.points) }));
+  const total = Math.min(1000, Math.round(parts.reduce((s, p) => s + p.points, 0) * WIND_BONUS[o.wind] * FUEL_BONUS[o.fuel]));
+  return { ...land, parts, total, grade: gradeOf(total) };
+}
+
 export interface OrbitInput { peri: number; apo: number; target: number; propLeft: number; wind: WindLevel; fuel: FuelMargin; /** How the booster's flight home ended, or null while it is still flying. */ booster: string | null; /** Satellites sent out, of how many. */ sats: number; of: number }
 export function scoreOrbit(o: OrbitInput): CatchReport {
   const high = Math.max(Math.abs(o.peri - o.target), Math.abs(o.apo - o.target)) / 1e3, round = (o.apo - o.peri) / 1e3;

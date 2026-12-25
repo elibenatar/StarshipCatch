@@ -93,6 +93,8 @@ export const finEff = curve([[0.75, 1], [0.95, 0.6], [1.15, 0.6], [1.6, 0.9], [4
 
 /** The ship as it leaves the booster: payload aboard, tanks full, and all six engines to use. */
 export const SHIP_ASCENT: VehicleSpec = { ...SHIP, dryMass: SHIP.dryMass + 100e3, propCap: 1600e3, groups: [[0, 1, 2], [3, 4, 5], [0, 1, 2, 3, 4, 5]] };
+/** The same ship once in orbit: small groups again, for the gentle burns there. */
+export const SHIP_ORBIT: VehicleSpec = { ...SHIP_ASCENT, groups: [[0], [0, 1, 2], [0, 1, 2, 3, 4, 5]] };
 /** A vacuum engine against a sea-level one: a little more push for a little less fuel. */
 export const VAC_THRUST = 1.02, VAC_FLOW = 0.94;
 

@@ -6,6 +6,7 @@ import { approachSpeed, driftHold, groupFor, settleSpeed, thrustFor, waitHeight 
 import { climbAngle, climbThrottle, foresee, reserve, STACK, type Climb } from './ascent.ts';
 import { insertion, TARGET } from './insertion.ts';
 import { BAY } from './payload.ts';
+import { burnTime, HOME } from './deorbit.ts';
 import type { Sim } from './sim.ts';
 
 /** One box of the path. */
@@ -191,6 +192,7 @@ export class Guide {
 
 /** Where the boostback burn wants the nose, while there is still a burn to make. */
 export function pointing(s: Sim): { dir: Vector3; off: number } | null {
+  if (s.orbitAt >= 0) { if (s.finished || !s.way || s.payload?.busy || (!s.ignited && untilBurn(s) > 150) || s.node.length() < 0.5) return null; const dir = s.node.clone().normalize(); return { dir, off: Math.acos(clamp(nose.set(0, 1, 0).applyQuaternion(s.q).dot(dir), -1, 1)) / DEG }; }
   if (s.ascending && !s.finished && s.orbitAt < 0 && !insertion(s).done) { const dir = s.node.clone().normalize(); return { dir, off: Math.acos(clamp(nose.set(0, 1, 0).applyQuaternion(s.q).dot(dir), -1, 1)) / DEG }; }
   if (s.finished || !s.separated || !outbound(s)) return null;
   const dv = s.node.length();
@@ -240,9 +242,30 @@ function launchInfo(s: Sim): BurnInfo {
   };
 }
 
+/** Seconds until the burn that brings the ship home should start. */
+export const untilBurn = (s: Sim) => (s.way ? s.way.met - burnTime(s) / 2 - s.met : Infinity);
+/** A length of time, as short as it can be read. */
+export const clockText = (t: number) => { const n = Math.max(0, Math.ceil(t)), h = Math.floor(n / 3600), m = Math.floor(n / 60) % 60, p = (x: number) => String(x).padStart(2, '0'); return h ? `${h}:${p(m)}:${p(n % 60)}` : n < 60 ? `${n} s` : `${m}:${p(n % 60)}`; };
+const reachText = (s: Sim) => { const d = s.drop; if (!d) return ''; const k = Math.round(Math.abs(d.along) / 1e3); return k < 250 && Math.abs(d.cross) < HOME.reach ? 'Heading for Starbase' : k >= 250 ? `Lands ${k.toLocaleString('en-US')} km ${d.along > 0 ? 'long' : 'short'}` : `Lands ${Math.round(Math.abs(d.cross) / 1e3)} km off to the side`; };
+
+/** The burn that starts the way home, and the fall after it. */
+function homeInfo(s: Sim): BurnInfo | null {
+  const o = s.orbit(), aim = pointing(s), left = Math.max(s.toSlow, 0), secs = Math.max(1, Math.round(burnTime(s)));
+  if (s.ignited && s.way) {
+    const pw = powerOf(s.input.throttle, s.spec.minThrottle), n = s.spec.groups[s.group - 1].length, go = (left * s.mass) / (s.spec.thrustVac * pw * n), wrong = !!aim && aim.off > 90;
+    return left < 0.7 ? { title: 'Deorbit burn', value: 'Cut now', fill: 0, tone: 'now', left: 'Press X', right: '', note: reachText(s) || 'Heading for Starbase' }
+      : { title: 'Deorbit burn', value: `${left < 20 ? left.toFixed(1) : Math.round(left)} m/s`, fill: clamp(left / HOME.dv, 0, 1), tone: go < 4 ? 'warn' : 'calm', left: `Low point ${Math.round(o.peri / 1000).toLocaleString('en-US').replace('-', '−')} km`, right: `${Math.max(1, Math.round(go))} s to go`, note: wrong ? 'Pointing the wrong way: press 7' : go < 5 ? 'Cut with X at zero' : 'Hold the heading' };
+  }
+  if (!s.way && s.drop) return { title: 'Coming home', value: s.drop.entryIn > 0 ? `Air in ${clockText(s.drop.entryIn)}` : 'Meeting the air', fill: clamp(s.drop.entryIn / 900, 0, 1), tone: reachText(s).startsWith('H') ? 'good' : 'warn', left: reachText(s), right: '', note: `It turns belly first at ${HOME.entry / 1000} km` };
+  if (!s.way) return { title: 'Way home', value: 'None found', fill: 0, tone: 'warn', left: 'This orbit never passes near Starbase', right: '', note: 'Bring it back towards 200 km, round' };
+  const wait = untilBurn(s), soon = wait < 150;
+  return { title: 'Deorbit burn', value: wait > 0 ? `in ${clockText(wait)}` : 'Now', fill: clamp(1 - wait / 600, 0, 1), tone: wait <= 0 ? 'now' : wait < 30 ? 'warn' : 'calm', left: `Lose ${Math.round(left)} m/s`, right: `Lasts about ${secs} s`,
+    note: !soon ? 'Press . to speed up time' : aim && aim.off > 8 ? (s.mode === 'node' ? `Turning, ${Math.round(aim.off)}° to go` : 'Press 7 to point the engines ahead') : s.group !== 1 ? 'Press 1 for one engine' : wait > 0 ? 'Shift at zero' : 'Light with Shift' };
+}
+
 function orbitInfo(s: Sim): BurnInfo | null {
   if (s.orbitAt >= 0) {
-    const y = s.payload; if (!y || (!y.busy && !y.wanted)) return null;
+    const y = s.payload; if (!y) return null; if (!y.busy && !y.wanted) return y.done || s.ignited || !s.way ? homeInfo(s) : null;
     return { title: 'Payload', value: `${y.out.length} of ${BAY.count} away`, fill: y.out.length / BAY.count, tone: y.done ? 'good' : 'calm', left: y.done ? 'Door closing' : y.door < 1 ? (y.wanted ? 'Door opening' : 'Door closing') : y.slide > 0 ? 'Sliding out' : 'Next in a moment', right: '', note: y.done ? 'All satellites are away' : 'Space pauses. V changes the view' };
   }
   const g = insertion(s), o = s.orbit(), high = `High point ${Math.round(o.apo / 1000).toLocaleString('en-US')} km`, low = `Low point ${Math.round(o.peri / 1000).toLocaleString('en-US').replace('-', '−')} km`;

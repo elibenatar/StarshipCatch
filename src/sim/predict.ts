@@ -68,6 +68,7 @@ export function predict(s: Sim): Prediction {
     }
     v.addScaledVector(a, dt);
     p.addScaledVector(v, dt);
+    if (s.home) p.addScaledVector(a, -dt * dt / 2); // from orbit there is far to go, and coarse steps add up
     t += dt;
     h = altitude(p);
     if (t >= next) {

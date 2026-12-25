@@ -5,7 +5,9 @@ import { clamp, fieldAccel, smoothstep } from './world.ts';
 
 /** Flat-packed satellites, sent out one at a time through a slot in the ship's back. Body axes, metres from the engine plane. */
 export const BAY = {
-  count: 20, mass: 2000,
+  count: 20,
+  /** Each stands for a few of the real thing, so that together they are the 100 t the ship lifts, kg. */
+  mass: 5000,
   /** The slot: its middle height, half its height, and half its width as an angle round the hull. */
   y: 33.3, half: 0.62, arc: 0.95,
   /** Seconds for the door to open, for one satellite to slide out, and between one and the next. */
@@ -26,10 +28,12 @@ export class Payload {
   /** How far the next one is through the slot, 0 to 1. */
   slide = 0;
   readonly out: Satellite[] = [];
+  /** Sent out before the flight began. */
+  gone = 0;
   private wait = 0;
   constructor(private readonly s: Sim) {}
 
-  get left() { return BAY.count - this.out.length; }
+  get left() { return BAY.count - this.gone - this.out.length; }
   get done() { return this.left === 0; }
   /** Moving parts are out, so the engines stay off. */
   get busy() { return this.door > 0; }

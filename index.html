@@ -53,10 +53,12 @@
     <p>Launch Starship, then bring it home to the tower.</p>
     <form id="setup">
       <fieldset class="missions"><legend class="sr">Mission</legend>
-        <label><input type="radio" name="scenario" value="orbit"><span><b>Launch to orbit</b>Lift off, stage, reach a 200 km orbit and send out 20 satellites. 11 minutes. <em data-best="orbit"></em></span></label>
-        <label><input type="radio" name="scenario" value="launch"><span><b>Launch and catch</b>Lift off, stage, and fly the booster home. 8 minutes. <em data-best="launch"></em></span></label>
-        <label><input type="radio" name="scenario" value="booster" checked><span><b>Catch the booster</b>Pick it up at hot staging, 65 km up. 5 minutes. <em data-best="booster"></em></span></label>
-        <label><input type="radio" name="scenario" value="ship"><span><b>Catch the ship</b>Pick it up in re-entry, 60 km up. 7 minutes. <em data-best="ship"></em></span></label>
+        <label class="wide"><input type="radio" name="scenario" value="full"><span><b>Whole mission</b>Lift off, reach orbit, send out 20 satellites, and come home to the arms. 20&nbsp;min. <em data-best="full"></em></span></label>
+        <label class="half"><input type="radio" name="scenario" value="orbit"><span><b>Launch to orbit</b>Lift off, stage, and send out the satellites. 11&nbsp;min. <em data-best="orbit"></em></span></label>
+        <label class="half"><input type="radio" name="scenario" value="home"><span><b>Return from orbit</b>Slow down, survive re-entry, and be caught. 10&nbsp;min. <em data-best="home"></em></span></label>
+        <label class="third"><input type="radio" name="scenario" value="launch"><span><b>Launch and catch</b>Pad to booster catch. 8&nbsp;min. <em data-best="launch"></em></span></label>
+        <label class="third"><input type="radio" name="scenario" value="booster" checked><span><b>Catch the booster</b>From hot staging. 5&nbsp;min. <em data-best="booster"></em></span></label>
+        <label class="third"><input type="radio" name="scenario" value="ship"><span><b>Catch the ship</b>From re-entry, 60 km up. 7&nbsp;min. <em data-best="ship"></em></span></label>
       </fieldset>
       <fieldset class="seg"><legend>Propellant</legend>
         <label><input type="radio" name="fuel" value="real"><span>Realistic</span></label><label><input type="radio" name="fuel" value="extra" checked><span>Extra</span></label><label><input type="radio" name="fuel" value="plenty"><span>Generous</span></label>
@@ -91,7 +93,7 @@
 
 <div id="result" class="sheet" hidden role="dialog" aria-label="Result" tabindex="-1">
   <div><h2 id="r-title"></h2><p id="r-text"></p><div id="r-score"></div>
-    <div class="row"><button class="main" id="r-stay" hidden>Stay in orbit</button><button class="main" id="r-again">Fly again</button><button id="r-menu">Menu</button></div></div>
+    <div class="row"><button class="main" id="r-stay" hidden>Carry on home</button><button class="main" id="r-again">Fly again</button><button id="r-menu">Menu</button></div></div>
 </div>
 
 <div id="load"><div><h1>Starship Catch</h1><u><s id="load-bar"></s></u><p id="load-text">Loading terrain</p></div></div>

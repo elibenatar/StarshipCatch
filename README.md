@@ -1,7 +1,11 @@
 # Starship Catch
 
-A 3D flight simulator that runs in the browser. Fly Super Heavy or Starship back to the Pad 2 tower at Starbase and set it down on the arms, by hand, from the keyboard.
+A 3D flight simulator that runs in the browser. Launch Starship from Pad 2 at Starbase, put satellites in orbit, and bring both stages back to the tower arms, by hand, from the keyboard.
 
+- **Whole mission.** Lift off, stage, reach a 200 km orbit, send out 20 satellites, go once round the Earth, slow down over the Pacific, and come back through re-entry to the arms. About 20 minutes with time warp. After staging, Tab switches between the booster and the ship; the autopilot flies the other one.
+- **Launch to orbit.** The first half: lift off to satellites away. The result screen offers to carry on home.
+- **Return from orbit.** The second half: starts in orbit, ahead of the deorbit burn.
+- **Launch and catch.** From the pad to the booster catch.
 - **Catch the booster.** Starts at hot staging, 65 km up. Flip, burn back, steer the fall with the grid fins, light 13 engines, drop to 3 and slide between the arms.
 - **Catch the ship.** Starts in re-entry at 60 km and Mach 14. Manage range with angle of attack and bank, bellyflop, flip, and catch.
 
@@ -29,11 +33,12 @@ There are three graphics levels. High Quality adds a clear winter landscape with
 | W A S D, Q E | Pitch and yaw, roll |
 | Shift, Z | Throttle up, full throttle. Either one lights the engines |
 | Ctrl, X | Throttle down, cut. Ctrl stops at minimum thrust; press it again to cut. In a window, Ctrl+W asks the browser to close the tab, so the game pauses and asks first; full screen, which Fly turns on, avoids this in Chrome and Edge |
-| 1 2 3 | Engine group: 3, 13 or 33 on the booster; 1, 2 or 3 on the ship |
-| 4 5 6 7 8 | SAS: hold, retrograde, upright, ascent, boostback or bellyflop, prograde |
+| 1 2 3 | Engine group: 3, 13 or 33 on the booster; 1, 2 or 3 on the ship, or 1, 3 or 6 in orbit |
+| 4 5 6 7 8 | SAS: hold, retrograde, upright, ascent, boostback, bellyflop or deorbit, prograde |
 | T, R | SAS on or off, RCS on or off |
 | ` | Autopilot on or off, at any point in the flight. Any flight key also takes control back |
 | Space | Hot staging, when the climb counter reaches zero |
+| Tab | Switch between the booster and the ship, after staging |
 | B | HUD Assist on or off |
 | , . | Time warp |
 | F2 | Performance readout |
@@ -49,7 +54,7 @@ In bellyflop mode, W and S change angle of attack, A and D bank or turn, Q and E
 ## How it works
 
 - `src/sim` is the flight model, with no rendering code: a six-degree-of-freedom rigid body over a round, rotating Earth, the 1976 standard atmosphere, Mach-dependent drag, individual engines, wind, SAS, and contact with the tower arms. `autopilot.ts` flies through the same inputs a player has, and `guide.ts` works out the path and burn counter for HUD Assist.
-- `src/sim/insertion.ts` steers the ship from staging to a 200 km orbit; `orbit.ts` coasts along any orbit exactly, for time warp; `payload.ts` works the door and the satellites; `flight.ts` runs both stages on one clock, so the booster lands while the ship climbs.
+- `src/sim/insertion.ts` steers the ship from staging to a 200 km orbit; `orbit.ts` coasts along any orbit exactly, for time warp; `payload.ts` works the door and the satellites; `flight.ts` runs both stages on one clock, so the booster lands while the ship climbs. `deorbit.ts` finds when to slow down so that the fall ends at the tower.
 - `src/sim/ascent.ts` is the launch: the loaded stack's weight and balance, the climb it should follow, and the loads it can take.
 - `src/render` traces the sky, sea, land and clouds in shaders and draws the vehicles, tower and exhaust on top.
 - `tools/build_terrain.py` rebuilds the terrain textures from public satellite data.

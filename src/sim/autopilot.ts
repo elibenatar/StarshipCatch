@@ -1,10 +1,13 @@
 import { Vector3 } from 'three';
-import { clamp, DEG, groundXZ } from './world.ts';
+import { clamp, DEG, groundXZ, lerp, smoothstep } from './world.ts';
 import { insertion } from './insertion.ts';
+import { burnTime, HOME } from './deorbit.ts';
 import { climbThrottle, reserve, STACK } from './ascent.ts';
 import { TOWER } from './tower.ts';
 import type { Sim } from './sim.ts';
 
+/** How much further out the ship starts its flip in a strong wind, m. */
+const EXTRA = 55;
 /** Vertical speed to hold at height d above the waiting point: brake hard, arrive slowly. */
 export function approachSpeed(s: Sim, d: number): number {
   const ship = s.spec.kind === 'ship', g = 9.8, m = s.mass, T = s.spec.thrustSL;
@@ -84,7 +87,7 @@ export class Autopilot {
   /** What it is doing, for the display. */
   get status(): string {
     const w: Record<string, string> = {
-      insertion: 'climbing to orbit', orbit: 'holding in orbit', deploy: 'sending out the satellites', count: 'counting down', ascent: 'climbing', maxq: 'easing through max Q',
+      insertion: 'climbing to orbit', orbit: 'holding in orbit', deploy: 'sending out the satellites', wait: 'waiting for the way home', deorbit: 'slowing down to come home', descent: 'falling towards the air', count: 'counting down', ascent: 'climbing', maxq: 'easing through max Q',
       flip: this.s.spec.kind === 'ship' ? 'flipping upright' : 'turning to burn back', boostback: 'boostback burn', coast: 'coasting', glide: 'steering the fall',
       entry: this.s.mach > 1.05 ? 'managing range' : 'bellyflop', landing: this.committed ? 'settling onto the arms' : 'landing burn',
     };
@@ -165,17 +168,31 @@ export class Autopilot {
   /** Up to the target height, round to orbital speed, and stop. */
   private toOrbit() {
     const s = this.s, I = s.input; I.pitch = I.yaw = I.roll = 0;
-    if (this.phase === 'orbit' || this.phase === 'deploy' || s.orbitAt >= 0) { this.phase = 'orbit'; if (s.ignited) s.cut(); if (s.mode !== 'pro') s.setMode('pro'); const y = s.payload!; if (s.orbitAt >= 0 && s.met > s.orbitAt + 8 && !y.wanted && !y.done && y.door === 0) s.stage(); this.phase = y.busy ? 'deploy' : 'orbit'; return; }
+    if (s.orbitAt >= 0) { this.goHome(); return; }
+    if (this.phase === 'orbit') { this.phase = 'orbit'; if (s.ignited) s.cut(); if (s.mode !== 'pro') s.setMode('pro'); return; }
     const g = insertion(s); this.phase = 'insertion';
     if (s.mode !== 'node' || !s.sas) s.setMode('node'); if (s.group !== 3) s.setGroup(3);
     I.throttle = g.throttle; if (!s.ignited && !g.done) s.ignite();
     if (g.done) { s.cut(); this.phase = 'orbit'; }
   }
 
+  /** Satellites out, wait for the moment, slow down, and turn belly first for the air. */
+  private goHome() {
+    const s = this.s, I = s.input, y = s.payload!, hold = (m: 'pro' | 'node' | 'belly') => { if (s.mode !== m || !s.sas) s.setMode(m); };
+    if (!y.done || y.busy) { if (s.ignited) s.cut(); hold('pro'); if (s.met > s.orbitAt + 8 && !y.wanted && !y.done && y.door === 0) s.stage(); this.phase = y.busy ? 'deploy' : 'orbit'; return; }
+    const w = s.way;
+    if (!w) { if (s.ignited) s.cut(); hold('belly'); s.aoa = HOME.aoa; this.phase = 'descent'; return; }
+    const T = burnTime(s), wait = w.met - T / 2 - s.met;
+    if (s.ignited) { this.phase = 'deorbit'; hold('node'); I.throttle = s.toSlow < 6 ? 0 : HOME.throttle; if (s.toSlow < 0.6) s.cut(); return; }
+    this.phase = wait < 80 ? 'deorbit' : 'wait'; hold(wait < 80 ? 'node' : 'pro');
+    if (wait <= 0 && wait > -60) { s.setGroup(1); I.throttle = HOME.throttle; s.ignite(); }
+  }
+
   private ship() {
     if (this.s.ascending) { this.toOrbit(); return; }
     const s = this.s, I = s.input, p = s.pred!;
-    const ex = p.x - p.aimX, ez = p.z - p.aimZ;
+    // a strong wind carries it on towards the tower after the flip, so start further out
+    const ex = p.x - p.aimX - (s.wind.speed > 10 ? EXTRA : 0), ez = p.z - p.aimZ;
     if (this.phase === '') this.go('entry');
     if (this.phase === 'entry') {
       const g = groundXZ(s.pos);
@@ -186,9 +203,11 @@ export class Autopilot {
         const along = (ex * dirX + ez * dirZ) / n;
         const cross = (-ex * dirZ + ez * dirX) / n; // positive: landing right of target
         const togo = Math.max(3000, Math.hypot(p.aimX - g.x, p.aimZ - g.z));
-        const want = clamp(68 * DEG + (along / togo) * 14, 48 * DEG, 90 * DEG);
+        // far out a small change of angle moves the landing a long way, so answer gently
+        const firm = lerp(14, 2.5, smoothstep(700e3, 2000e3, togo));
+        const want = clamp(68 * DEG + (along / togo) * firm, 48 * DEG, 90 * DEG);
         I.pitch = clamp((s.aoa - want) * 8, -1, 1);
-        const bankWant = clamp(-(cross / togo) * 14, -45 * DEG, 45 * DEG);
+        const bankWant = clamp(-(cross / togo) * Math.max(firm, 7), -45 * DEG, 45 * DEG);
         const right = new Vector3().crossVectors(v, s.up).normalize();
         const over = new Vector3().crossVectors(right, v);
         const bank = Math.atan2(s.lift.dot(right), s.lift.dot(over));
@@ -258,7 +277,7 @@ export class Autopilot {
       const short = bst ? 90 : 75;
       // and upwind, so the wind helps the slide rather than starting it early
       const W = (0.5 * s.air.rho * Math.hypot(s.windV.x, s.windV.z) * (s.spec.kind === 'booster' ? 900 : 550)) / m;
-      const up = s.spec.kind === 'booster' ? 150 : 60;
+      const up = s.spec.kind === 'booster' ? 150 : s.wind.speed > 10 ? 110 : 60;
       const px = s.windV.x * W, pz = s.windV.z * W;
       ax = (6 * (ex + short - px * up)) / (tgo * tgo) - (4 * s.vel.x) / tgo - px;
       az = (6 * (ez - clamp(pz * 45, -9, 9))) / (tgo * tgo) - (4 * s.vel.z) / tgo - pz;
@@ -274,14 +293,16 @@ export class Autopilot {
       else if (s.pos.x < 44 && Math.abs(s.pos.z) > 12) { lx = 62 - s.pos.x; lz = round - s.pos.z; }
       const vx = s.vel.x + n0.x * g * 0.9, vz = s.vel.z + n0.z * g * 0.9;
       const [kp, acc] = s.spec.kind === 'booster' ? [0.13, 0.7] : [0.17, 0.9];
-      const close = (e: number) => Math.sign(e) * Math.min(kp * Math.abs(e), Math.sqrt(acc * Math.abs(e)), 14);
+      // come in no faster than can be stopped: a strong wind towards the tower uses up most of the lean there is
+      const soft = (push: number) => (s.wind.speed > 10 && s.spec.kind === 'ship' ? clamp((g * Math.tan(s.spec.tiltMax * 0.35) - push) * 0.6, 0.12, acc) : acc);
+      const close = (e: number, push = 0) => Math.sign(e) * Math.min(kp * Math.abs(e), Math.sqrt(soft(push * Math.sign(e)) * Math.abs(e)), 14);
       // a slow trim takes out whatever steady push the wind estimate misses; it fades away from the
       // target so it cannot wind up during the approach
       if (Math.hypot(lx, lz) < 7 && vh < 1.5) {
         this.ix = clamp(this.ix + lx * 0.015 * dt, -0.35, 0.35); this.iz = clamp(this.iz + lz * 0.015 * dt, -0.35, 0.35);
       } else { const k = Math.exp(-dt / 2); this.ix *= k; this.iz *= k; }
-      ax = (close(lx) - vx) * 0.5 - windX + this.ix;
-      az = (close(lz) - vz) * 0.5 - windZ + this.iz;
+      ax = (close(lx, windX) - vx) * 0.5 - windX + this.ix;
+      az = (close(lz, windZ) - vz) * 0.5 - windZ + this.iz;
     }
     const eff = Math.max(s.thrust / m, 4);
     const full = Math.tan(s.stickTilt);

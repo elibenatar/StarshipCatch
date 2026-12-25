@@ -96,13 +96,15 @@ export class View {
 
   /** The whole Earth is on show, for a flight that leaves. */
   globe = false;
+  /** Mission time at which the sun stands where the chosen time of day puts it: launch, or the landing when that is the whole flight. */
+  epoch = 0;
   /** Out in orbit day and night come and go; null while the time of day is the one chosen on the menu. */
   private orbitNight: boolean | null = null;
   private orbitSky(s: Sim) {
     const l = LIGHT[this.tod], e = l.el * DEG, a = l.az * DEG, sun = new Vector3(Math.cos(e) * Math.sin(a), Math.sin(e), -Math.cos(e) * Math.cos(a));
     if (this.extreme && this.tod === 'midday') { const c = CLEAR_AFTERNOON; sun.set(Math.cos(c.el * DEG) * Math.sin(c.az * DEG), Math.sin(c.el * DEG), -Math.cos(c.el * DEG) * Math.cos(c.az * DEG)); }
     if (l.night) sun.negate(); // a full moon stands opposite the sun
-    const turn = spin(-Math.max(s.met, 0)); sun.applyAxisAngle(turn.axis, turn.angle);
+    const turn = spin(this.epoch - Math.max(s.met, 0)); sun.applyAxisAngle(turn.axis, turn.angle);
     // from up here the sun stays in sight until well below the level
     const k = R_EARTH / (R_EARTH + Math.max(s.alt, 0)), dark = sun.dot(s.up) < -Math.sqrt(1 - k * k) - 0.015;
     if (dark !== this.orbitNight) { this.orbitNight = dark; this.pipe.cutHistory(); }
@@ -392,7 +394,7 @@ export class View {
   /** Place everything for this frame. cam is the camera in the tower frame. */
   update(s: Sim, dt: number, cam: Vector3, fwd: Vector3) {
     this.time += dt;
-    this.pipe.setGlobe(this.globe); if (s.ascending) this.orbitSky(s);
+    this.pipe.setGlobe(this.globe); if (s.ascending || s.home) this.orbitSky(s);
     const P = this.pipe, u = P.u, booster = s.spec.kind === 'booster';
     this.origin.copy(s.pos);
     const O = this.origin, camRel = new Vector3().copy(cam).sub(O);
@@ -424,7 +426,7 @@ export class View {
     this.sats.update(s, O);
 
     // hull state: heat, scorching, and the direction the air is coming from
-    surf.uChar.value = booster ? 0 : s.ascending ? 0.04 : 0.12 + 0.88 * smoothstep(60e3, 40e3, s.alt);
+    surf.uChar.value = booster ? 0 : s.ascending ? 0.04 : s.home ? 0.04 + 0.96 * smoothstep(72e3, 42e3, s.alt) : 0.12 + 0.88 * smoothstep(60e3, 40e3, s.alt);
     surf.uPlasma.value = booster || gone ? 0 : clamp(s.heat, 0, 1) ** 2 * (this.look.night ? 0.1 : 0.7);
     if (!booster) surf.uFlowB.value.copy(s.va).normalize().applyQuaternion(q2.copy(s.q).invert());
     surf.uFrost.value = booster ? 1 : 0;
@@ -458,7 +460,7 @@ export class View {
       const o = s.other, k = smoothstep(0.6, 1.9, s.stageClock) * (otherD < 220000 ? 1 : 0);
       const at = a2.set(0, 0.2, 0).applyQuaternion(o.q).add(o.pos).sub(O);
       const early = 1 - smoothstep(HOT_END - 0.3, HOT_END + 1.4, s.stageClock);
-      sp.update(SHIP.engines.map(() => k), at, o.q, camRel, 8 + early * 2600, 0, steps, gain * (1 - early * 0.35));
+      sp.update(s.partner ? s.partner.engines.map((e) => e.level * (otherD < 220000 ? 1 : 0)) : SHIP.engines.map(() => k), at, o.q, camRel, 8 + early * 2600, 0, steps, gain * (1 - early * 0.35));
     } else if (this.booster.root.visible && s.mate) {
       const m = s.mate; bp.update(m.engines.map((e) => e.level), a2.copy(this.booster.root.position), m.q, camRel, m.air.p, 0, steps, gain);
     } else bp.mesh.visible = false;
@@ -500,7 +502,9 @@ export class View {
     // exposure: open up at night, stop down in space and in front of a big fire
     const E = this.look;
     const alt = Math.max(s.alt, 0), space = smoothstep(9000, 45000, alt);
-    let exp = lerp(E.exp, night ? 6.5 : this.extreme ? 0.30 : 0.34, space);
+    // coming home the sun has moved on, so go by how high it stands now
+    const up = Math.asin(clamp(P.sun.y, -1, 1)) / DEG, low = s.home && !night ? (up < 7 ? lerp(1.5, 0.82, clamp(up / 7, 0, 1)) : up < 25 ? lerp(0.82, 0.42, (up - 7) / 18) : lerp(0.42, 0.36, clamp((up - 25) / 25, 0, 1))) : E.exp;
+    let exp = lerp(low, night ? 6.5 : this.extreme ? 0.30 : 0.34, space);
     exp *= night ? lerp(1, 0.42, clamp(pw, 0, 1)) : 1;
     if (gone) exp *= lerp(1, 0.7, clamp(this.burnT / 14, 0, 1) ** 4);
     P.exposure += (exp - P.exposure) * Math.min(1, dt * 2.2 + (this.time < 0.5 ? 1 : 0));
