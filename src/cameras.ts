@@ -38,6 +38,7 @@ export class Cameras {
   private kind: 'booster' | 'ship' = 'booster';
   /** Set for Extreme, where the ground camera stands among real dunes. */
   dunes = false;
+  get hull() { return this.name === 'Flap' || this.name === 'Ship' || this.name === 'Onboard'; }
   get name(): CameraName { return VIEWS[this.kind][this.index]; }
   next(s: Sim) {
     this.index = (this.index + 1) % VIEWS[this.kind].length;
@@ -94,11 +95,11 @@ export class Cameras {
       this.look(mid.addScaledVector(up, -0.075 * d), camUp, cam, fov, s, dt);
       this.viewAz = az;
     } else if (name === 'Flap' || name === 'Ship') {
-      // bolted to a forward flap, looking aft along the hull: belly below, sky or Earth beyond
+      // out at the tip of a forward flap, looking back along the hull: belly below, Earth beyond
       const q = booster ? s.other.q : s.q, at = booster ? s.other.pos : s.pointAt(0, new Vector3());
-      this.pos.set(-7.0, 43.0, 0.2).applyQuaternion(q).add(at);
-      const to = new Vector3(-4.9, 0, 9.4).applyQuaternion(q).add(at);
-      this.look(to, new Vector3(...(booster ? [1, 0, -0.35] : [0.75, 0, -0.65]) as [number, number, number]).applyQuaternion(q), cam, 80, s, dt);
+      this.pos.set(-8.3, 44.6, 1.6).applyQuaternion(q).add(at);
+      const to = new Vector3(booster ? -4.2 : -5.8, 0, booster ? 5.2 : 8.8).applyQuaternion(q).add(at);
+      this.look(to, new Vector3(...(booster ? [0.35, 0, -1] : [0.75, 0, -0.65]) as [number, number, number]).applyQuaternion(q), cam, 80, s, dt);
       this.viewAz = this.az + this.yaw;
       cam.near = 0.25; cam.updateProjectionMatrix();
     } else if (name === 'Onboard') {

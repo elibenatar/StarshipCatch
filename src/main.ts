@@ -207,6 +207,7 @@ class Game {
     }
     const simDt = this.state === 'pause' ? 0 : dt * (flying ? this.warp : 1);
     this.cams.update(s, this.pipe.camera, this.state === 'pause' ? 0.0001 : dt, this.state === 'menu' ? this.menuT : -1);
+    this.view.hullCam = this.cams.hull;
     this.view.update(s, simDt, this.cams.pos, this.cams.fwd);
     this.pipe.sunVisible += ((this.view.sunClear(s, this.cams.pos) ? 1 : 0) - this.pipe.sunVisible) * Math.min(1, dt * 14);
     this.pipe.render(this.cams.pos, this.view.origin, this.view.time);

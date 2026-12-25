@@ -202,10 +202,16 @@ export class Site {
     for (let i = 0; i < 9; i++) for (let j = 0; j < 3; j++) { const x = -112 + i * 4.6, y = j * 3.2; rk.beam([x, 0, -46], [x, 9.6, -46], 0.3); rk.beam([x, 0, -38], [x, 9.6, -38], 0.3); rk.beam([-112, y + 3.2, -46 + 8 * (j % 2)], [-75, y + 3.2, -46 + 8 * (j % 2)], 0.26); }
     for (const [x, z] of [[-40, -44], [-28, -44], [-16, -44]]) { pr.tube([x, 0, z], [x, 24, z], 1.7, 16, 1.7, false); pr.add(new SphereGeometry(1.7, 14, 8), new Matrix4().makeTranslation(x, 24, z)); }
     const sh = new Builder(), rnd = mulberry32(9);
-    for (let i = 0; i < 30; i++) {
-      const x = -230 + rnd() * 190, z = (rnd() > 0.5 ? 1 : -1) * (52 + rnd() * 22);
-      sh.box(x, 1.4 + rnd(), z, 5 + rnd() * 9, 2.8 + rnd() * 2.6, 2.6 + rnd() * 4, rnd() * 0.3);
+    // cabins, pump skids and parked trucks in loose rows either side of the farm
+    const cab = new Builder();
+    for (let i = 0; i < 34; i++) {
+      const s = i % 2 ? 1 : -1, x = -226 + Math.floor(i / 2) * 11.4 + rnd() * 3, z = s * (55 + (i % 3) * 5 + rnd()), k = rnd();
+      if (k < 0.2) continue;
+      if (k < 0.55) { sh.box(x, 1.75, z, 8.5, 2.7, 2.5); sh.box(x, 3.2, z, 8.8, 0.18, 2.9); cab.box(x - 1.6, 1.55, z + s * -1.27, 0.95, 2.1, 0.08); cab.box(x + 1.5, 1.95, z + s * -1.27, 1.5, 0.9, 0.08); cab.box(x, 0.25, z, 8.2, 0.5, 2.2); }
+      else if (k < 0.8) { cab.box(x, 0.5, z, 5.5, 0.5, 2.1); sh.tube([x - 2.2, 1.6, z], [x + 1.6, 1.6, z], 0.85, 12, 0.85, false); cab.box(x + 2.2, 1.5, z, 0.9, 1.6, 1.4); }
+      else { sh.box(x + 2.4, 1.35, z, 1.9, 1.7, 2.0); cab.box(x - 0.6, 1.0, z, 4.2, 0.7, 2.0); cab.box(x, 0.45, z, 5.8, 0.6, 1.6); }
     }
+    g.add(solid(cab.build(), black));
     sh.box(-38, 5, 32, 26, 10, 14); sh.box(-34, 3.4, -30, 18, 6.8, 10); sh.box(-68, 4, 0, 1.6, 8, 88);
     g.add(solid(pr.build(), tank), solid(rk.build(), black), solid(sh.build(), pale));
 

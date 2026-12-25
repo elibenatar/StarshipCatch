@@ -97,7 +97,7 @@ float steamDens(vec3 p, float fine) {
   float d = b * 1.9 - (1.0 - n1) * 0.95 - (1.0 - n2) * 0.42;
   if (fine > 0.5 && d > -0.05) d -= (1.0 - smoothstep(0.3, 0.8, textureLod(tNoise3, w / 13.0 + 0.7, 0.0).g)) * 0.22;
   // hard where it is thick, wispy where it thins out
-  return smoothstep(0.0, mix(0.5, 0.16, b), d) * mix(0.02, 0.17, b * b);
+  return smoothstep(0.0, mix(0.45, 0.08, b), d) * mix(0.02, 0.26, b * b);
 }
 float steamShade(vec3 p) {
   if (uSteamOn < 0.5) return 1.0;

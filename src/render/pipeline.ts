@@ -15,7 +15,7 @@ export const QUALITY: Record<Quality, { scale: number; msaa: number; air: number
   medium: { scale: 0.85, msaa: 4, air: 14, cloud: 26, cloudScale: 0.4, shadow: 2048, plume: 30, particles: 1600 },
   high: { scale: 1, msaa: 4, air: 18, cloud: 40, cloudScale: 0.5, shadow: 4096, plume: 44, particles: 2600 },
   ultra: { scale: 1.25, msaa: 4, air: 28, cloud: 64, cloudScale: 0.6, shadow: 4096, plume: 64, particles: 4000 },
-  extreme: { scale: 1.25, msaa: 8, air: 32, cloud: 96, cloudScale: 0.6, shadow: 8192, plume: 90, particles: 4000 },
+  extreme: { scale: 1.25, msaa: 4, air: 32, cloud: 96, cloudScale: 0.6, shadow: 6144, plume: 90, particles: 4000 },
 };
 
 const TRI_VERT = /* glsl */ `
@@ -45,7 +45,7 @@ vec3 marchLight(vec3 p, float h) {
 void bank(vec3 rd, float muUp) {
 #ifdef EXTREME
   if (uBank <= 0.0) return;
-  vec3 c = vec3(-420.0 + uCloudDrift.x * 0.5, 520.0, -260.0 + uCloudDrift.y * 0.5), S = vec3(1150.0, 430.0, 900.0);
+  vec3 c = vec3(-560.0 + uCloudDrift.x * 0.5, 450.0, -430.0 + uCloudDrift.y * 0.5), S = vec3(1350.0, 480.0, 1050.0);
   vec3 o = (uCam - c) / S, d = rd / S;
   float A = dot(d, d), B = dot(o, d), C = dot(o, o) - 1.0, D = B * B - A * C;
   if (D <= 0.0) return;
@@ -61,7 +61,7 @@ void bank(vec3 rd, float muUp) {
     if (b < 1e-6) continue;
     float od = 0.0; for (int j = 1; j < 5; j++) od += bankDensity(p + uSun * float(j * j) * 34.0, h + uSun.y * float(j * j) * 34.0) * float(2 * j - 1) * 34.0;
     vec3 S1 = sun * (exp(-od) * 0.7 + exp(-od * 0.25) * 0.3) * ph * 4.6 + amb * 0.95;
-    float at = exp(-b * dt); L += T * S1 * vec3(1.0, 0.955, 0.885) * (1.0 - at);
+    float at = exp(-b * dt); L += T * S1 * mix(vec3(0.90, 0.80, 0.68), vec3(0.95, 0.93, 0.88), smoothstep(0.0, 1.4, od)) * 0.86 * (1.0 - at);
     float w = T * (1.0 - at); wd += t * w; ws += w; T *= at;
   }
   if (ws <= 0.0) return;
@@ -144,7 +144,7 @@ void main() {
   float ph = mix(hg(c, 0.55), 0.0796, 0.55);
   vec3 sun = uSunE * transTo(60.0, uSun.y), sky = uSunE * (multiAt(60.0, uSun.y) * 5.4 + transTo(60.0, uSun.y) * vec3(0.022, 0.040, 0.075)) / PI;
   vec3 bounce = (sun * mu * 0.22 + sky) * vec3(0.30, 0.27, 0.22);
-  vec3 pad = vec3(1.0, 0.86, 0.66) * uNight * 0.55;
+  vec3 pad = vec3(1.0, 0.86, 0.66) * uNight * 0.035;
   for (int k = 0; k < 170; k++) {
     if (t > t1 || T < 0.015) break;
     vec3 p = uCam + rd * t;
@@ -154,12 +154,12 @@ void main() {
     float d = steamDens(p, far < 2.6 ? 1.0 : 0.0), dt = 2.1 * far;
     if (d > 0.0005) {
       // near shadowing from the detailed field gives the cauliflower its relief, the grid gives the bulk
-      float od = steamDens(p + uSun * 3.5, 0.0) * 6.0 + steamDens(p + uSun * 10.0, 0.0) * 11.0;
+      float od = steamDens(p + uSun * 2.5, 1.0) * 5.0 + steamDens(p + uSun * 7.5, 0.0) * 8.0 + steamDens(p + uSun * 16.0, 0.0) * 12.0;
       for (int j = 0; j < 5; j++) od += steamBase(p + uSun * (22.0 + float(j) * 17.0)) * 17.0 * 0.065;
       float lit = exp(-od * 1.0) * 0.66 + exp(-od * 0.22) * 0.25 + exp(-od * 0.05) * 0.09;
       float above = steamBase(p + vec3(0.0, 16.0, 0.0)) * 0.6 + steamBase(p + vec3(0.0, 40.0, 0.0)) * 0.4;
       vec3 S = sun * lit * (ph * 4.3) + sky * mix(0.88, 0.26, above) + bounce * 0.7 * exp(-max(p.y, 0.0) / 60.0) + pad;
-      vec3 fl = uFirePos - p; S += uFireCol * vec3(1.0, 0.72, 0.62) * 0.05 / (dot(fl, fl) + 260.0);
+      vec3 fl = uFirePos - p; S += uFireCol * vec3(1.0, 0.72, 0.62) * mix(0.05, 0.011, uNight) / (dot(fl, fl) + 260.0) * exp(-length(fl) * mix(0.0, 0.016, uNight));
       float at = exp(-d * dt * 1.25), w = T * (1.0 - at);
       L += w * S * 0.97; wd += t * w; ws += w; T *= at;
     }
@@ -224,7 +224,7 @@ void main() {
     // ice cloud, seen from below against the sky or from above against the ground
     vec2 ci = shell(muUp, 9000.0); float tci = uAlt < 9000.0 ? (tg > 0.0 ? -1.0 : ci.y) : ci.x;
     if (tci > 0.0 && tci < 400000.0) {
-      float ca = cirrus((uCam + rd * tci).xz) * (1.0 - smoothstep(150000.0, 400000.0, tci));
+      float ca = cirrus((uCam + rd * tci).xz) * (1.0 - smoothstep(150000.0, 400000.0, tci)) * (uAlt < 9000.0 ? 1.0 : 0.55);
       float cm = dot(uUp, uSun); vec3 cl = uSunE * (transTo(9000.0, cm) * (hg(dot(rd, uSun), 0.7) * 1.4 + 0.10) + multiAt(9000.0, cm) * 1.6);
       bg = mix(bg, cl, ca);
     }
@@ -336,8 +336,8 @@ vec3 agx(vec3 c) {
 vec3 punch(vec3 c) {
   // contrast about middle grey, then a film shoulder that keeps strong blues blue
   float l = dot(c, vec3(0.2126, 0.7152, 0.0722));
-  c = max(mix(vec3(l), c, 1.16), vec3(0.0));
-  c = 0.18 * pow(c / 0.18, vec3(1.10));
+  c = max(mix(vec3(l), c, 1.24), vec3(0.0));
+  c = 0.18 * pow(c / 0.18, vec3(1.15));
   vec3 a = (c * (2.51 * c + 0.03)) / (c * (2.43 * c + 0.59) + 0.14);
   float L = dot(c, vec3(0.2126, 0.7152, 0.0722)), tL = (L * (2.51 * L + 0.03)) / (L * (2.43 * L + 0.59) + 0.14);
   vec3 h = c * (tL / max(L, 1e-5));

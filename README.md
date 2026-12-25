@@ -18,6 +18,8 @@ npm run dev
 
 It needs WebGL 2 and is meant for a computer with a dedicated graphics card. Resolution drops automatically if the frame rate does.
 
+Graphics go from Low to Extreme. Extreme adds a clear winter landscape with wet flats and dune grass, volumetric pad steam and launch smoke, individual engine streams, and richer light. It is meant for a fast desktop graphics card and downloads about 2 MB more.
+
 ## Controls
 
 | Key | Action |
@@ -30,7 +32,7 @@ It needs WebGL 2 and is meant for a computer with a dedicated graphics card. Res
 | T, G | SAS on or off, RCS on or off |
 | ` | Autopilot on or off, at any point in the flight. Any flight key also takes control back |
 | , . | Time warp |
-| V, C, drag, scroll | Camera, recentre, orbit, zoom |
+| V, C, drag, scroll | Camera (chase, onboard, ship or flap, tower, ground, drone), recentre, orbit, zoom |
 | Esc, Backspace, H | Pause, restart, hide the display |
 
 In retrograde and upright modes, W A S D lean the vehicle relative to the way the camera is looking.

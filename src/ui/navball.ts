@@ -1,5 +1,6 @@
 import { Quaternion, Vector3 } from 'three';
 import type { Sim } from '../sim/sim.ts';
+import { TOWER } from '../sim/tower.ts';
 import { DEG, upAt } from '../sim/world.ts';
 
 type C = CanvasRenderingContext2D;
@@ -79,7 +80,7 @@ export function drawNavball(canvas: HTMLCanvasElement, s: Sim, showNode: boolean
     c.stroke(); c.restore();
   };
   if (s.speed > 2) { mark(s.va, '#dff26a', 'pro'); mark(s.va.clone().negate(), '#dff26a', 'retro'); }
-  mark(new Vector3(-s.pos.x, 90 - s.pos.y, -s.pos.z), '#f58bd8', 'tower');
+  mark(new Vector3(-s.pos.x, TOWER.railY - s.pos.y, -s.pos.z), '#f58bd8', 'tower');
   if (showNode && s.node.length() > 2) mark(s.node, '#8fd0ff', 'node');
 
   // fixed nose reticle

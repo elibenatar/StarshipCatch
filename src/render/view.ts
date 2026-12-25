@@ -43,6 +43,8 @@ export class View {
   private extreme = false;
   private dunes: ReturnType<typeof buildDunes> | null = null;
   readonly steam = new Steam();
+  /** The active camera is bolted to a vehicle. */
+  hullCam = false;
   private wasLit = false; private after = 0; private linger = 0;
   private acc = { dust: 0, rcs: 0, stage: 0, vent: 0, burn: 0 };
   private burnT = 0;
@@ -77,7 +79,7 @@ export class View {
   setExtreme(on: boolean) {
     if (on !== this.extreme) {
       this.extreme = on;
-      for (const f of [this.boosterPlume, this.shipPlume, this.plasma, this.particles]) f.setExtreme(on);
+      for (const f of [this.boosterPlume, this.shipPlume, this.particles]) f.setExtreme(on);
       this.steam.clear();
       this.setTime(this.tod);
     }
@@ -127,9 +129,12 @@ export class View {
     const a = Math.random() * 6.283;
     const dir = a1.set(Math.sin(a), rnd(0.35), Math.cos(a)).applyQuaternion(s.q);
     this.particles.emit({
-      pos: base.addScaledVector(dir, 4.6), vel: dir.clone().multiplyScalar(60 + Math.random() * 90).add(s.vel),
-      size: 1.6, grow: 34, life: 0.7 + Math.random() * 0.5, color: [0.6, 0.6, 0.66], alpha: 0.10 * k, heat: 0.72, cool: 3, drag: 0,
+      pos: base.addScaledVector(dir, 4.6), vel: dir.clone().multiplyScalar(this.extreme ? 7 + Math.random() ** 3 * 46 : 60 + Math.random() * 90).add(s.vel),
+      ...(this.extreme
+        ? { size: 0.9, grow: 9, life: 0.25 + Math.random() * 0.4, color: [0.5, 0.3, 0.2] as [number, number, number], alpha: 0.55 * k, heat: 0.86, cool: 1.5, drag: 0 }
+        : { size: 1.6, grow: 34, life: 0.7 + Math.random() * 0.5, color: [0.6, 0.6, 0.66] as [number, number, number], alpha: 0.10 * k, heat: 0.72, cool: 3, drag: 0 }),
     });
+    if (this.extreme && Math.random() < 0.35) this.particles.emit({ pos: base.clone(), vel: dir.clone().multiplyScalar(26 + Math.random() * 40).add(s.vel), size: 2, grow: 17, life: 1.1 + Math.random(), color: [0.9, 0.92, 0.97], alpha: 0.10 * k, drag: 0 });
   }
 
   private explode(at: Vector3, vel: Vector3, water: boolean) {
@@ -218,7 +223,7 @@ export class View {
   private padSteam(s: Sim, low: number, dt: number) {
     const k = s.thrust > 0 ? clamp(s.thrust / 8e6, 0.35, 1.7) * smoothstep(420, 120, low) : 0;
     this.linger = k > 0.05 ? 1 : Math.max(0, this.linger - dt / 6);
-    const rate = Math.max(k * 8.5, this.linger * 3.0);
+    const rate = Math.max(k * 10, this.linger * 3.5);
     this.acc.dust += dt * rate;
     const mx = TOWER.catchX + 1, st = this.steam;
     st.wind.set(s.windV.x, 0, s.windV.z).multiplyScalar(0.55);
@@ -226,9 +231,9 @@ export class View {
       this.acc.dust--;
       const side = Math.random() < 0.5 ? 0 : Math.PI, a = side + (Math.random() + Math.random() - 1) * 1.0, r = Math.random();
       const sp = (20 + 34 * r) * Math.sqrt(Math.max(k, 0.3)), sx = Math.sin(a), sz = Math.cos(a);
-      st.emit(mx + sx * 13, 5 + Math.random() * 7, sz * 14, sx * sp, 2 + Math.random() * 4, sz * sp, 6 + 3 * Math.random(), 3.0 + 2.2 * Math.random(), 17 + 13 * Math.random(), 0.85 + 0.5 * Math.random());
+      st.emit(mx + sx * 13, 5 + Math.random() * 7, sz * 14, sx * sp, 2 + Math.random() * 4, sz * sp, 6 + 3 * Math.random(), 3.0 + 2.2 * Math.random(), 17 + 13 * Math.random(), 0.85 + 0.5 * Math.random(), 0.25 + 0.75 * Math.random());
       // a low skirt that stays on the ground and feeds the columns
-      if (Math.random() < 0.55) st.emit(mx + sx * 20 + rnd(14), 5, sz * 26 + rnd(14), sx * sp * 0.8, 0, sz * sp * 0.8, 6, 2.0, 16, 0.75, 0.16);
+      if (Math.random() < 0.8) st.emit(mx + sx * 20 + rnd(16), 5, sz * 26 + rnd(16), sx * sp * 1.1 + rnd(12), 0, sz * sp * 1.1, 7, 2.4, 18, 0.8, 0.2);
     }
   }
 
@@ -262,7 +267,7 @@ export class View {
 
     // hull state: heat, scorching, and the direction the air is coming from
     surf.uChar.value = booster ? 0 : 0.12 + 0.88 * smoothstep(60e3, 40e3, s.alt);
-    surf.uPlasma.value = booster || gone ? 0 : clamp(s.heat, 0, 1) ** 2 * 1.15;
+    surf.uPlasma.value = booster || gone ? 0 : clamp(s.heat, 0, 1) ** 2 * 0.7;
     if (!booster) surf.uFlowB.value.copy(s.va).normalize().applyQuaternion(q2.copy(s.q).invert());
     surf.uFrost.value = booster ? 1 : 0;
 
@@ -333,10 +338,15 @@ export class View {
     P.exposure += (exp - P.exposure) * Math.min(1, dt * 2.2 + (this.time < 0.5 ? 1 : 0));
 
     // air and steam
-    P.sunAt(s.pos, a1); { const top = Math.max(a1.x, a1.y, a1.z, 1e-6), k = this.extreme && !night ? (this.tod === 'midday' ? 0.95 : 0.35) : 0; P.whiteBalance.set(lerp(1, a1.y / Math.max(a1.x, top * 0.05), k), 1, lerp(1, a1.y / Math.max(a1.z, top * 0.05), k));
-      // wide-angle hull cameras run cool up high
-      if (this.extreme && !night) { const c = smoothstep(9000, 40000, s.alt); P.whiteBalance.multiply(a1.set(lerp(1, 0.80, c), lerp(1, 0.96, c), lerp(1, 1.34, c))); } }
-    u.uHaze.value = this.extreme ? lerp(3.1, 1.2, space) : 1;
+    P.sunAt(s.pos, a1);
+    const wb = this.extreme && !night ? (this.tod === 'midday' ? 0.95 : 0.35) : 0, top = Math.max(a1.x, a1.y, a1.z, 1e-6);
+    P.whiteBalance.set(lerp(1, a1.y / Math.max(a1.x, top * 0.05), wb), 1, lerp(1, a1.y / Math.max(a1.z, top * 0.05), wb));
+    if (wb > 0) {
+      // up high everything runs cool, the cameras bolted to the hull most of all
+      const c = smoothstep(9000, 40000, s.alt), h = this.hullCam ? 1 : 0;
+      P.whiteBalance.multiply(a1.set(lerp(1, lerp(0.80, 0.60, h), c), lerp(1, lerp(0.96, 0.90, h), c), lerp(1, lerp(1.34, 1.62, h), c)));
+    }
+    u.uHaze.value = this.extreme ? lerp(3.6, 1.25, space) : 1;
     u.uBank.value = this.extreme && booster && s.alt < 45000 ? 1 : 0;
     this.steam.update(dt);
     u.uSteamOn.value = this.extreme && this.steam.active && near < 25000 ? 1 : 0;

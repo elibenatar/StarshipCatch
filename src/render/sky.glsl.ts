@@ -110,17 +110,17 @@ float cirrus(vec2 xz) {
   float a = textureLod(tNoise, q / vec2(210000.0, 34000.0), 0.0).r, b = textureLod(tNoise, q / vec2(52000.0, 9000.0) + 0.3, 0.0).g;
   float c = textureLod(tNoise, p / 160000.0 + 0.6, 0.0).r, f = textureLod(tNoise, q / vec2(15000.0, 2600.0), 0.0).b;
   float d = a * 0.5 + b * 0.34 + f * 0.16;
-  return smoothstep(0.52, 1.05, d + (c - 0.5) * 1.0) * 0.20;
+  return smoothstep(0.52, 1.05, d + (c - 0.5) * 1.0) * 0.11;
 }
 // launch smoke from a few minutes ago: a broad, soft, slightly brown bank leaning downwind
 float bankDensity(vec3 p, float h) {
-  vec3 c = vec3(-420.0 + uCloudDrift.x * 0.5, 520.0, -260.0 + uCloudDrift.y * 0.5);
-  vec3 q = (vec3(p.x, h, p.z) - c) / vec3(1150.0, 430.0, 900.0);
+  vec3 c = vec3(-560.0 + uCloudDrift.x * 0.5, 450.0, -430.0 + uCloudDrift.y * 0.5);
+  vec3 q = (vec3(p.x, h, p.z) - c) / vec3(1350.0, 480.0, 1050.0);
   float e = 1.0 - dot(q, q);
   if (e <= 0.0) return 0.0;
   vec3 w = vec3(p.x + uCloudDrift.x * 0.5, h, p.z + uCloudDrift.y * 0.5);
   float n = textureLod(tNoise3, w / 1500.0, 0.0).r * 0.62 + textureLod(tNoise3, w / 420.0, 0.0).r * 0.38;
-  float d = e * 0.95 - (1.0 - n) * 1.05;
+  float d = e * 1.05 - (1.0 - n) * 1.02;
   d -= (1.0 - textureLod(tNoise3, w / 130.0, 0.0).g) * 0.12;
   return smoothstep(0.0, 0.55, d) * 0.0052 * uBank;
 }
@@ -206,25 +206,37 @@ vec3 shadeGround(vec3 rd, float t, vec2 g, vec2 gx, vec2 gy, bool rough) {
   if (w0 > 0.0) {
     // bend the 10 m imagery by a few metres of noise, so its edges break up instead of blurring
     float fine = smoothstep(45.0, 6.0, px);
-    vec2 jw = ((noiseMix(g, gx, gy, 83.0).rg - 0.5) * 26.0 + (noiseMix(g + 9.0, gx, gy, 19.0).gb - 0.5) * 9.0) * fine;
+    vec2 jw = ((noiseMix(g, gx, gy, 131.0).rg - 0.5) * 18.0 + (noiseMix(g + 9.0, gx, gy, 29.0).gb - 0.5) * 5.0) * fine;
     vec2 ux = (g + jw) / 20480.0 + 0.5, a = gx / 20480.0, b = gy / 20480.0;
     vec3 xa = decodeAlbedo(smoothTex(tL0, ux, a, b).rgb); vec2 xm = smoothTex(tM0, ux, a, b).rg, aux = smoothTex(tXA, ux, a, b).rg;
+    // restore the local contrast the satellite's optics took away
+    vec3 blur = decodeAlbedo(textureGrad(tL0, ux, a + vec2(0.0030, 0.0), b + vec2(0.0, 0.0030)).rgb);
+    xa = max(xa + (xa - blur) * 0.85, xa * 0.35);
     float n1 = noiseMix(g + 40.0, gx, gy, 47.0).g, n2 = noiseMix(g + 80.0, gx, gy, 9.0).b;
     float nz = (n1 * 0.65 + n2 * 0.35 - 0.5) * fine;
     float deep = smoothstep(0.5 - 0.10, 0.5 + 0.10, xm.x + nz * 0.5);
     float film = smoothstep(0.79, 0.86, aux.r + nz * 0.6) * (1.0 - smoothstep(0.42, 0.6, aux.g));
+    // tidal rills: long, thin channels draining along the flats, holding a little water where the ground is low
+    vec2 gr = vec2(g.x * 0.30 + g.y * 0.10, g.y - g.x * 0.12) + (n1 - 0.5) * 16.0;
+    vec4 rn = noiseMix(gr, gx + vec2(7.0, 0.0), gy + vec2(0.0, 7.0), 150.0), rm = noiseMix(gr + 55.0, gx, gy, 311.0);
+    float low = smoothstep(0.27, 0.36, aux.r + (rm.g - 0.5) * 0.30) * (1.0 - smoothstep(-260.0, 60.0, g.x)) * smoothstep(60.0, 12.0, px);
+    float bed = smoothstep(0.070, 0.035, abs(rn.g - 0.5)) * low, wet = smoothstep(0.030, 0.022, abs(rn.g - 0.5) + (n2 - 0.5) * 0.010) * low;
+    film = max(film, wet * 0.9);
     veg = smoothstep(0.38, 0.52, aux.g + nz * 0.95) * (1.0 - film);
     float sea = smoothstep(0.0, 260.0, g.x - 780.0);
-    xa *= 1.45;
+    float xl = dot(xa, vec3(0.3, 0.6, 0.1));
+    xa = mix(xa, vec3(xl) * vec3(1.14, 0.99, 0.80), 0.50 * (1.0 - sea)) * (rough ? 0.95 : 1.75) + 0.010;
     xa = mix(xa, mix(xa, vec3(0.012, 0.040, 0.060), 0.62), sea);
     // wet mud is darker and warmer than dry; marsh grass is olive with straw through it
     float damp = smoothstep(0.55, 0.8, aux.r) * (1.0 - film);
     xa *= mix(1.0, 0.72, damp * 0.8);
-    vec3 grass = mix(vec3(0.066, 0.072, 0.034), vec3(0.155, 0.122, 0.070), smoothstep(0.35, 0.75, n1 * 0.6 + n2 * 0.4));
+    vec3 grass = mix(vec3(0.096, 0.088, 0.049), vec3(0.225, 0.178, 0.112), smoothstep(0.35, 0.75, n1 * 0.6 + n2 * 0.4));
     xa = mix(xa, mix(xa * vec3(1.12, 0.98, 0.9), grass, 0.42), veg * fine);
     // dried crust against darker damp mud, with firm edges
     float crust = smoothstep(0.46, 0.54, n1 * 0.55 + n2 * 0.2 + noiseMix(g + 21.0, gx, gy, 173.0).r * 0.25 + (aux.r - 0.5) * -0.25);
     xa *= mix(1.0, mix(0.72, 1.18, crust), (1.0 - veg) * (1.0 - film) * smoothstep(20.0, 4.0, px) * (1.0 - sea));
+    xa = min(xa, vec3(0.44, 0.40, 0.34));
+    xa *= mix(1.0, 0.58, bed * (1.0 - film));
     alb = mix(alb, xa, w0);
     mask = mix(mask, vec2(max(deep, film), xm.y), w0);
     open = mix(1.0, max(deep * smoothstep(0.35, 0.8, xm.x), sea), w0);

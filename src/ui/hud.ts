@@ -209,7 +209,7 @@ export class Hud {
       return { x: w / 2 + (v.x / -v.z) * f, y: h / 2 - (v.y / -v.z) * f, d };
     };
     x.font = '500 13px "Barlow Semi Condensed", sans-serif'; x.textAlign = 'center'; x.shadowColor = 'rgba(0,0,0,.9)'; x.shadowBlur = 4;
-    const t = put(TOWER.catchX, close ? TOWER.railY : 100, 0);
+    const t = put(TOWER.catchX, TOWER.railY, 0);
     if (t && t.d > 420) { x.strokeStyle = x.fillStyle = '#f58bd8'; x.lineWidth = 1.8; x.strokeRect(t.x - 7, t.y - 7, 14, 14); x.fillText(`Tower ${fmtDist(t.d)}`, t.x, t.y - 14); }
     const p = s.pred;
     if (p && Math.hypot(p.x, p.z) < 60000 && s.alt < 45000 && !close) {

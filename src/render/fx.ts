@@ -241,9 +241,8 @@ void main() {
   float drift = uFlow.y / max(length(uFlow.xz), 0.25);
   for (int i = 0; i < uSteps; i++, t += dt) {
     vec3 p = uCamL + rd * t;
-    float r = length(p.xz), hr = hull(p.y);
+    float r = length(p.xz);
     float face = dot(p.xz / max(r, 0.01), fp.xz);
-#ifdef EXTREME
     // a hot sheet pressed against the belly, spilling past its edges and fading out through violet
     vec2 qe = vec2(r - hull(clamp(p.y, 0.0, 51.5)), max(-p.y, p.y - 52.0));
     float od2 = length(max(qe, vec2(0.0))) + min(max(qe.x, qe.y), 0.0);
@@ -258,25 +257,6 @@ void main() {
     e2 += vec3(1.0, 0.36, 0.46) * rib * 0.8;
     float h3 = uHot * uHot * step(-0.35, od2);
     L += e2 * ax * h3 * dt * 0.62; od += (k1 * 0.05 + k2 * 0.003) * ax * h3 * dt;
-    continue;
-#endif
-    float yend = smoothstep(-2.5, 1.0, p.y) * smoothstep(54.0, 50.0, p.y);
-    float o = r - hr;
-    // shock layer hugging the windward side
-    float layer = exp(-pow((o - 0.55) / 0.75, 2.0)) * smoothstep(-0.25, 0.55, face) * yend;
-    // luminous wake streaming off the edges
-    float ahead = dot(p, fp), b = max(-ahead, 0.0), y0 = p.y + b * drift;
-    float hw = hull(clamp(y0, 0.0, 52.0));
-    float sl = dot(p, lat), e = abs(sl) - hw * 0.96;
-    float yw = smoothstep(-3.0, 2.0, y0) * smoothstep(55.0, 47.0, y0);
-    float n = n3(vec3(sl / 9.0, y0 / 11.0, (b - uTime * 150.0) / 60.0)) * 0.62 + n3(vec3(sl / 3.2, y0 / 3.6, (b - uTime * 190.0) / 24.0)) * 0.38;
-    float behind = smoothstep(1.5, -1.5, ahead);
-    float wake = exp(-pow(e / (0.7 + b * 0.05), 2.0)) * exp(-b / 15.0) * yw * smoothstep(0.40, 0.85, n) * behind;
-    wake += 0.10 * exp(-pow(sl / (hw + 0.5 + b * 0.04), 4.0)) * exp(-b / 20.0) * smoothstep(3.0, 9.0, b) * yw * smoothstep(0.45, 0.85, n);
-    float h2 = uHot * uHot;
-    vec3 c1 = mix(vec3(1.0, 0.20, 0.10), vec3(1.0, 0.62, 0.46), uHot), c2 = mix(vec3(0.95, 0.20, 0.22), vec3(0.98, 0.42, 0.62), n);
-    L += (c1 * layer * (0.7 + 0.6 * n) * 3.4 + c2 * wake * 1.5) * h2 * dt * 0.4;
-    od += (layer * 0.10 + wake * 0.012) * h2 * dt;
   }
   oCol = vec4(L, 1.0 - exp(-od));
 }`;
@@ -295,12 +275,11 @@ export class Plasma {
     this.mesh = new Mesh(new BoxGeometry(60, 108, 86), this.m);
     this.mesh.frustumCulled = false; this.mesh.visible = false; this.mesh.renderOrder = 1;
   }
-  setExtreme(on: boolean) { toggle(this.m, on); }
   update(hot: number, base: Vector3, q: Quaternion, flowBody: Vector3, cam: Vector3, steps: number) {
     this.mesh.visible = hot > 0.06;
     if (!this.mesh.visible) return;
     const u = this.m.uniforms;
-    u.uHot.value = Math.min(hot, 1.1); u.uFlow.value.copy(flowBody); u.uSteps.value = Math.round(steps * 1.3);
+    u.uHot.value = Math.min(hot, 1.1); u.uFlow.value.copy(flowBody); u.uSteps.value = Math.max(56, Math.round(steps * 1.3));
     this.tr.compose(base, q, this.one); this.inv.copy(this.tr).invert();
     u.uCamL.value.copy(cam).applyMatrix4(this.inv); u.uCamW.value.copy(cam);
     this.mesh.quaternion.copy(q); this.mesh.position.set(0, 26, -9).applyQuaternion(q).add(base);
