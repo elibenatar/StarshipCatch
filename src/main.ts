@@ -37,7 +37,7 @@ function controlsInto(el: HTMLElement) {
   for (const [t, keys] of CONTROLS) {
     const r = document.createElement('div'), dt = document.createElement('dt'), dd = document.createElement('dd');
     dt.textContent = t;
-    for (const k of keys) { const kb = document.createElement(k === '…' ? 'span' : 'kbd'); kb.textContent = k; dd.append(kb); }
+    for (const k of keys) { const kb = document.createElement(k === '…' ? 'span' : 'kbd'); kb.textContent = k; if (k === '`') kb.className = 'sym'; else if (k === ',' || k === '.') kb.className = 'sym low'; dd.append(kb); }
     r.append(dt, dd); dl.append(r);
   }
   el.replaceChildren(h, dl);
