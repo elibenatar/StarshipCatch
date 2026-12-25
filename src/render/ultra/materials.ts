@@ -202,7 +202,7 @@ const PLASMA = /* glsl */ `
   float toward = dot(normalize(N0 + bend * 0.6), uFlowB);
   vec3 wash = mix(vec3(0.45, 0.06, 0.40), vec3(1.0, 0.36, 0.40), smoothstep(-0.05, 0.7, toward)) * uPlasma * smoothstep(-0.25, 0.75, toward);
   // 1,400 degrees along the stagnation line, falling away quickly round the sides
-  float hot = uPlasma * (pow(clamp(toward, 0.0, 1.0), 7.0) * 2.6 + 0.10 * smoothstep(0.1, 0.8, toward));
+  float hot = uPlasma * (pow(clamp(toward, 0.0, 1.0), 3.2) * 1.9 + 0.12 * smoothstep(-0.1, 0.7, toward));
 `;
 
 function ship() {
@@ -218,7 +218,7 @@ function ship() {
         ${PLASMA}
         tiles(vec2(ang * rad, P.y), px, uChar, hot, tang, upV);
         colMul = tileC / vec3(0.69, 0.68, 0.665); roughAdd = tileR - 0.22; bend = tileN; cav = cavT;
-        glow += tileG * 0.34 + wash * (tileC * 2.2 + 0.006 + 0.05 * pow(1.0 - abs(toward), 3.0));
+        glow += tileG * 0.34 + wash * (tileC * 3.0 + 0.030 + 0.07 * pow(1.0 - abs(toward), 3.0));
       } else {
         float st = abs(fract(arc / 0.30) - 0.5);
         float rib = smoothstep(0.2, 0.13, st) * (smoothstep(0.5, 0.42, abs(P.y - 9.2)) + smoothstep(0.5, 0.42, abs(P.y - 23.4)) + smoothstep(0.5, 0.42, abs(P.y - 33.6))) * smoothstep(0.3, 0.04, px);

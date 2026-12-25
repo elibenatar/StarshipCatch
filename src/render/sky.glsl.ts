@@ -91,7 +91,7 @@ float cloudCover(vec2 xz) {
     // two turned copies at unrelated sizes, or the small tiles would show as a lattice
     vec2 r1 = mat2(0.809, 0.588, -0.588, 0.809) * p, r2 = mat2(0.309, -0.951, 0.951, 0.309) * p;
     float e2 = textureLod(tNoise, r1 / 7300.0, 0.0).b + textureLod(tNoise, r2 / 11900.0 + 0.4, 0.0).b, e3 = textureLod(tNoise, r1 / 2900.0 + 0.6, 0.0).b + textureLod(tNoise, r2 / 4700.0 + 0.2, 0.0).b;
-    m += over * ((d1 - 0.5) * 0.18 - (d2 - 0.5) * 0.085 + (e2 - 1.0) * 0.24 + (e3 - 1.0) * 0.20 - 0.075);
+    m += over * ((d1 - 0.5) * 0.18 - (d2 - 0.5) * 0.085 + (e2 - 1.0) * 0.26 + (e3 - 1.0) * 0.12 - 0.072);
   }
   return smoothstep(1.03 - uCover, mix(1.33, 1.25, over) - uCover, m);
 #else

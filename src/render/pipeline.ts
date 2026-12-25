@@ -598,7 +598,7 @@ export class Pipeline {
     this.sraw = aux[0] ?? null; this.shist = aux.slice(1);
     this.bloom = [];
     let bw = w, bh = h;
-    for (let i = 0; i < 7 && bw > 8 && bh > 8; i++) { bw = Math.max(2, bw >> 1); bh = Math.max(2, bh >> 1); this.bloom.push(new WebGLRenderTarget(bw, bh, o)); }
+    for (let i = 0; i < 7 && bw > 8 && bh > 8 && !this.ultra; i++) { bw = Math.max(2, bw >> 1); bh = Math.max(2, bh >> 1); this.bloom.push(new WebGLRenderTarget(bw, bh, o)); }
     this.camera.aspect = w / h;
     this.camera.updateProjectionMatrix();
     if (this.ultra) this.post!.resize(w, h);

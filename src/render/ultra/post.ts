@@ -35,7 +35,8 @@ const AO = /* glsl */ `
 ${SKY_COMMON}${RAY}${DIST}
 in vec2 vUv; out vec4 oCol;
 uniform vec2 uPx; uniform float uRad;
-vec3 at(vec2 uv) { vec3 rd = viewRay(uv); bool m; return rd * sceneAt(uv, rd, m); }
+// the depth belongs to the middle of its own pixel: rebuild the point along that ray, not along one half a pixel off
+vec3 at(vec2 uv) { vec2 sz = vec2(textureSize(tDepth, 0)); uv = (floor(uv * sz) + 0.5) / sz; vec3 rd = viewRay(uv); bool m; return rd * sceneAt(uv, rd, m); }
 void main() {
   vec3 P = at(vUv); float d = length(P);
   if (d > 2500.0) { oCol = vec4(1.0, 30000.0, 0.0, 1.0); return; } // half floats end at 65504
@@ -48,7 +49,7 @@ void main() {
   px = min(px, 0.16);
   if (px < uPx.y * 1.5) { oCol = vec4(1.0, d, 0.0, 1.0); return; }
   float n0 = fract(ign(gl_FragCoord.xy) + uFrame * 0.61803399), n1 = fract(ign(gl_FragCoord.yx + 37.0) + uFrame * 0.7548777);
-  float occ = 0.0;
+  float occ = 0.0, open = 0.0;
   for (int s = 0; s < 3; s++) {
     float a = (float(s) + n0) / 3.0 * PI; vec2 dir = vec2(cos(a) * uTan.y / uTan.x, sin(a)) * px;
     vec3 T = normalize(uRight * cos(a) + uUpV * sin(a)); T = normalize(T - V * dot(T, V));
@@ -56,17 +57,21 @@ void main() {
     float gam = sign(dot(Np, T)) * acos(clamp(dot(Np, V), -1.0, 1.0));
     float h1 = -1.0, h2 = -1.0;
     for (int i = 0; i < 5; i++) {
-      float k = (float(i) + n1) / 5.0; k = k * k + 0.012;
+      float k = (float(i) + n1) / 5.0; k = max(k * k, uPx.y * 1.1 / px); // at least a pixel out
       vec3 A = at(vUv + dir * k) - P, B = at(vUv - dir * k) - P;
       float la = max(length(A), 1e-3), lb = max(length(B), 1e-3);
-      h1 = max(h1, mix(-1.0, dot(A / la, V), clamp(1.6 - la / uRad * 1.6, 0.0, 1.0)));
-      h2 = max(h2, mix(-1.0, dot(B / lb, V), clamp(1.6 - lb / uRad * 1.6, 0.0, 1.0)));
+      // a point on the surface itself says nothing: ask for a little clearance, more at a distance
+      float slack = 0.0015 * d;
+      h1 = max(h1, mix(-1.0, dot(A / la, V), clamp(1.6 - la / uRad * 1.6, 0.0, 1.0) * step(slack, dot(A, N))));
+      h2 = max(h2, mix(-1.0, dot(B / lb, V), clamp(1.6 - lb / uRad * 1.6, 0.0, 1.0) * step(slack, dot(B, N))));
     }
     float a1 = acos(clamp(h1, -1.0, 1.0)), a2 = -acos(clamp(h2, -1.0, 1.0));
     a1 = gam + min(a1 - gam, PI * 0.5); a2 = gam + max(a2 - gam, -PI * 0.5);
     occ += nl * 0.25 * ((-cos(2.0 * a1 - gam) + cos(gam) + 2.0 * a1 * sin(gam)) + (-cos(2.0 * a2 - gam) + cos(gam) + 2.0 * a2 * sin(gam)));
+    open += nl * (cos(gam) + gam * sin(gam)); // the same slice with nothing in the way
   }
-  float ao = clamp(occ / 3.0, 0.0, 1.0);
+  // measured against open sky, so a flat surface is exactly unoccluded whichever way the slices fell
+  float ao = clamp(occ / max(open, 1e-3), 0.0, 1.0);
   ao = mix(ao, 1.0, smoothstep(900.0, 2500.0, d));
   oCol = vec4(ao, d, 0.0, 1.0);
 }`;

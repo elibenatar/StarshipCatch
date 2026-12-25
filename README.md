@@ -20,7 +20,7 @@ npm run dev
 
 It needs WebGL 2 and is meant for a computer with a dedicated graphics card. Resolution drops automatically if the frame rate does.
 
-There are two graphics levels. High Quality adds a clear winter landscape with wet flats and dune grass, volumetric pad steam and launch smoke, individual engine streams, and richer light. It is meant for a fast desktop graphics card and downloads about 2 MB more.
+There are three graphics levels. High Quality adds a clear winter landscape with wet flats and dune grass, volumetric pad steam and launch smoke, individual engine streams, and richer light. It is meant for a fast desktop graphics card and downloads about 2 MB more. Ultra builds on it with temporal anti-aliasing, soft shadows, detailed steel and heat-shield shading, and new exhaust, re-entry and pad effects; see `ULTRA_REPORT.md`.
 
 ## Controls
 

@@ -209,9 +209,9 @@ void main() {
     // torn off the skirt and flap roots, drawn out down the wake and breaking up
     float bk = max(-dot(p, fp), 0.0), ry = p.y + 1.5 + bk * (drift + 0.32), n1 = n3(vec3(p.x / 5.0, p.y / 5.0, (p.z + uTime * 44.0) / 9.0)), n2 = n3(vec3(p.x / 1.7, p.y / 1.7, (p.z + uTime * 60.0) / 3.6));
     float rib = exp(-pow(ry / (1.2 + bk * 0.10), 2.0)) * exp(-pow(dot(p, lat) / (3.4 + bk * 0.10), 2.0)) * exp(-bk / 15.0) * smoothstep(62.0, 28.0, bk) * smoothstep(-60.0, -34.0, p.y) * smoothstep(-3.0, 2.0, bk + 3.0 * front) * smoothstep(0.34 + bk * 0.006, 0.8, n1 * 0.6 + n2 * 0.4 + 0.12);
-    float wake = exp(-pow(dot(p, lat) / (5.4 + bk * 0.07), 2.0)) * exp(-bk / 26.0) * smoothstep(3.5, 11.0, bk) * smoothstep(0.45, 0.85, n1 * 0.7 + n2 * 0.3) * ax;
+    float wake = exp(-pow(dot(p, lat) / (5.4 + bk * 0.07), 2.0)) * exp(-bk / 26.0) * smoothstep(3.5, 11.0, bk) * smoothstep(60.0, 30.0, bk) * smoothstep(0.30, 0.95, n3(vec3(p.xy / 15.0, (p.z + uTime * 44.0) / 34.0))) * ax; // only broad forms: this far out the march is coarse
     e *= ax; // the sheet ends with the hull; what trails from it does not
-    e += vec3(1.0, 0.44, 0.40) * rib * 0.75 + vec3(1.0, 0.36, 0.50) * wake * 0.17;
+    e += vec3(1.0, 0.44, 0.40) * rib * 0.75 + vec3(1.0, 0.36, 0.50) * wake * 0.085;
     L += e * h3 * dt; od += (k1 * 0.05 + k2 * 0.003) * ax * h3 * dt;
   }
   oCol = vec4(L * flick, 1.0 - exp(-od));
