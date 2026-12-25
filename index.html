@@ -13,6 +13,7 @@
 
 <div id="hud" class="off">
   <canvas id="world"></canvas>
+  <canvas id="map" hidden aria-label="Map of the orbit"></canvas>
   <div id="top">
     <section id="tel" aria-label="Flight data">
       <div class="big"><h2>Speed</h2><p><b id="speed">0</b><i>km/h</i></p></div>
@@ -52,9 +53,10 @@
     <p>Launch Starship, then bring it home to the tower.</p>
     <form id="setup">
       <fieldset class="missions"><legend class="sr">Mission</legend>
-        <label><input type="radio" name="scenario" value="launch"><span><b>Launch and catch</b>Lift off, stage, fly the booster home. About 8 minutes. <em data-best="launch"></em></span></label>
-        <label><input type="radio" name="scenario" value="booster" checked><span><b>Catch the booster</b>From hot staging at 65 km. About 5 minutes. <em data-best="booster"></em></span></label>
-        <label><input type="radio" name="scenario" value="ship"><span><b>Catch the ship</b>From re-entry at 60 km. About 7 minutes. <em data-best="ship"></em></span></label>
+        <label><input type="radio" name="scenario" value="orbit"><span><b>Launch to orbit</b>Lift off, stage, and fly the ship to a 200 km orbit. 8 minutes. <em data-best="orbit"></em></span></label>
+        <label><input type="radio" name="scenario" value="launch"><span><b>Launch and catch</b>Lift off, stage, and fly the booster home. 8 minutes. <em data-best="launch"></em></span></label>
+        <label><input type="radio" name="scenario" value="booster" checked><span><b>Catch the booster</b>Pick it up at hot staging, 65 km up. 5 minutes. <em data-best="booster"></em></span></label>
+        <label><input type="radio" name="scenario" value="ship"><span><b>Catch the ship</b>Pick it up in re-entry, 60 km up. 7 minutes. <em data-best="ship"></em></span></label>
       </fieldset>
       <fieldset class="seg"><legend>Propellant</legend>
         <label><input type="radio" name="fuel" value="real"><span>Realistic</span></label><label><input type="radio" name="fuel" value="extra" checked><span>Extra</span></label><label><input type="radio" name="fuel" value="plenty"><span>Generous</span></label>
@@ -89,7 +91,7 @@
 
 <div id="result" class="sheet" hidden role="dialog" aria-label="Result" tabindex="-1">
   <div><h2 id="r-title"></h2><p id="r-text"></p><div id="r-score"></div>
-    <div class="row"><button class="main" id="r-again">Fly again</button><button id="r-menu">Menu</button></div></div>
+    <div class="row"><button class="main" id="r-stay" hidden>Stay in orbit</button><button class="main" id="r-again">Fly again</button><button id="r-menu">Menu</button></div></div>
 </div>
 
 <div id="load"><div><h1>Starship Catch</h1><u><s id="load-bar"></s></u><p id="load-text">Loading terrain</p></div></div>

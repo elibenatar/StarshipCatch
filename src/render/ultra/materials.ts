@@ -125,7 +125,7 @@ const STEEL = /* glsl */ `
 
 function booster() {
   return hull({ color: new Color(0.655, 0.615, 0.56), metalness: 1, roughness: 0.20 }, {
-    uniforms: { uScorch: surf.uScorch, uHeatV: surf.uHeatV, uFrost: surf.uFrost, uAero: lit.uAero }, head: 'uniform float uScorch, uHeatV, uFrost, uAero;',
+    uniforms: { uScorch: surf.uScorch, uHeatV: surf.uHeatV, uFrost: surf.uFrost, uLoaded: surf.uLoaded, uAero: lit.uAero }, head: 'uniform float uScorch, uHeatV, uFrost, uLoaded, uAero;',
     body: STEEL + /* glsl */ `
       // stringers are spot-welded from inside: each leaves a dimple, each row a faint ridge
       float st = abs(fract(arc / 0.52) - 0.5), belt = smoothstep(0.75, 0.6, abs(P.y - 46.3));
@@ -147,6 +147,12 @@ function booster() {
       colMul *= mix(vec3(1.0), mix(vec3(0.95, 0.76, 0.52), vec3(0.62, 0.58, 0.88), smoothstep(0.45, 0.7, wob * 0.4 + lick * 0.6)), ht * 0.65 * (1.0 - soot));
       // frost over the cold LOX sump, thick and matt, scoured into runs
       float fr = smoothstep(0.42, 0.72, sn3(vec3(arc * 1.1, P.y * 0.75, 12.0)) * 0.55 + sn3(vec3(arc * 4.0, P.y * 1.6, 3.0)) * 0.30 + sn3(vec3(arc * 17.0, P.y * 6.0, 8.0)) * 0.15 + smoothstep(9.0, 5.8, P.y) * 0.36 - 0.20) * smoothstep(10.5, 7.0, P.y) * uFrost * 0.75;
+      if (uLoaded > 0.01) {
+        // full tanks: white all over, thinner across the gap between them, streaked where it has slid
+        float ice = sn3(vec3(arc * 0.5, P.y * 0.10, 4.0)) * 0.45 + sn3(vec3(arc * 2.4, P.y * 0.32, 9.0)) * 0.35 + sn3(vec3(arc * 8.0, P.y * 0.9, 1.0)) * 0.20;
+        float on = smoothstep(0.22, 0.44, ice) * smoothstep(5.2, 6.4, P.y) * smoothstep(67.0, 64.5, P.y) * (1.0 - 0.75 * smoothstep(1.6, 0.7, abs(P.y - 46.3)));
+        fr = max(fr, on * uLoaded * (0.72 + 0.28 * ice));
+      }
       colMul = mix(colMul, vec3(1.25, 1.29, 1.34), fr * 0.85); metalMul *= 1.0 - fr * 0.9; roughAdd += fr * 0.6; aniso *= 1.0 - fr;
       glow += vec3(1.0, 0.32, 0.09) * uHeatV * smoothstep(7.4, 5.4, P.y) * 0.35;
       // leading faces glow dully at the bottom of a fast fall

@@ -59,6 +59,8 @@ export const surf = {
   uPlasma: { value: 0 } as IUniform<number>,
   uFlowB: { value: new Vector3(0, 0, 1) } as IUniform<Vector3>,
   uFrost: { value: 1 } as IUniform<number>,
+  /** Tanks full of cold propellant: frost from end to end. */
+  uLoaded: { value: 0 } as IUniform<number>,
 };
 
 // Polished stainless in rings about 1.83 m tall: hairline welds, spot-welded stringers, gentle waviness
@@ -79,8 +81,8 @@ const STEEL = /* glsl */ `
 
 export function boosterSteel() {
   return surface({ color: new Color(0.639, 0.602, 0.548), metalness: 1, roughness: 0.2 }, {
-    uniforms: { uScorch: surf.uScorch, uHeatV: surf.uHeatV, uFrost: surf.uFrost },
-    head: 'uniform float uScorch, uHeatV, uFrost;',
+    uniforms: { uScorch: surf.uScorch, uHeatV: surf.uHeatV, uFrost: surf.uFrost, uLoaded: surf.uLoaded },
+    head: 'uniform float uScorch, uHeatV, uFrost, uLoaded;',
     body: STEEL + /* glsl */ `
       // stringers: short dark stitches in a belt at the common dome, sparser rows elsewhere
       float st = abs(fract(arc / 0.52) - 0.5), belt = smoothstep(0.75, 0.6, abs(P.y - 46.3));
@@ -98,6 +100,12 @@ export function boosterSteel() {
       colMul *= mix(vec3(1.0), vec3(0.36, 0.31, 0.27), clamp(soot, 0.0, 0.8)); roughAdd += soot * 0.26;
       // frost clings to the metal over the cold LOX sump
       float fr = smoothstep(0.42, 0.72, sn3(vec3(arc * 1.1, P.y * 0.75, 12.0)) * 0.65 + sn3(vec3(arc * 4.0, P.y * 2.4, 3.0)) * 0.35 + smoothstep(9.0, 5.8, P.y) * 0.36 - 0.20) * smoothstep(10.5, 7.0, P.y) * uFrost * 0.7;
+      if (uLoaded > 0.01) {
+        // full tanks: white all over, thinner across the gap between them, streaked where it has slid
+        float ice = sn3(vec3(arc * 0.5, P.y * 0.10, 4.0)) * 0.45 + sn3(vec3(arc * 2.4, P.y * 0.32, 9.0)) * 0.35 + sn3(vec3(arc * 8.0, P.y * 0.9, 1.0)) * 0.20;
+        float on = smoothstep(0.22, 0.44, ice) * smoothstep(5.2, 6.4, P.y) * smoothstep(67.0, 64.5, P.y) * (1.0 - 0.75 * smoothstep(1.6, 0.7, abs(P.y - 46.3)));
+        fr = max(fr, on * uLoaded * (0.72 + 0.28 * ice));
+      }
       colMul = mix(colMul, vec3(1.22, 1.24, 1.27), fr * 0.85); metalMul *= 1.0 - fr * 0.9; roughAdd += fr * 0.55;
       glow += vec3(1.0, 0.32, 0.09) * uHeatV * smoothstep(7.4, 5.4, P.y) * 0.5;`,
   });

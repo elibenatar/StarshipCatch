@@ -1,5 +1,6 @@
 import { Vector3 } from 'three';
 import { clamp, DEG, groundXZ } from './world.ts';
+import { insertion } from './insertion.ts';
 import { climbThrottle, reserve, STACK } from './ascent.ts';
 import { TOWER } from './tower.ts';
 import type { Sim } from './sim.ts';
@@ -56,7 +57,7 @@ export class Autopilot {
   /** Work out from the state of the vehicle which part of the flight this is, and pick it up there. */
   private engage() {
     const s = this.s, p = s.pred;
-    s.rcs = true;
+    s.rcs = true; if (s.ascending) return;
     if (!p || s.finished) return;
     const slow = s.speed < 70 && s.alt < 1200;
     if (s.spec.kind === 'booster') {
@@ -83,7 +84,7 @@ export class Autopilot {
   /** What it is doing, for the display. */
   get status(): string {
     const w: Record<string, string> = {
-      count: 'counting down', ascent: 'climbing', maxq: 'easing through max Q',
+      insertion: 'climbing to orbit', orbit: 'holding in orbit', count: 'counting down', ascent: 'climbing', maxq: 'easing through max Q',
       flip: this.s.spec.kind === 'ship' ? 'flipping upright' : 'turning to burn back', boostback: 'boostback burn', coast: 'coasting', glide: 'steering the fall',
       entry: this.s.mach > 1.05 ? 'managing range' : 'bellyflop', landing: this.committed ? 'settling onto the arms' : 'landing burn',
     };
@@ -161,7 +162,18 @@ export class Autopilot {
     if (this.phase !== 'landing') this.trimRoll();
   }
 
+  /** Up to the target height, round to orbital speed, and stop. */
+  private toOrbit() {
+    const s = this.s, I = s.input; I.pitch = I.yaw = I.roll = 0;
+    if (this.phase === 'orbit' || s.orbitAt >= 0) { this.phase = 'orbit'; if (s.ignited) s.cut(); if (s.mode !== 'pro') s.setMode('pro'); return; }
+    const g = insertion(s); this.phase = 'insertion';
+    if (s.mode !== 'node' || !s.sas) s.setMode('node'); if (s.group !== 3) s.setGroup(3);
+    I.throttle = g.throttle; if (!s.ignited && !g.done) s.ignite();
+    if (g.done) { s.cut(); this.phase = 'orbit'; }
+  }
+
   private ship() {
+    if (this.s.ascending) { this.toOrbit(); return; }
     const s = this.s, I = s.input, p = s.pred!;
     const ex = p.x - p.aimX, ez = p.z - p.aimZ;
     if (this.phase === '') this.go('entry');

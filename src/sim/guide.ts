@@ -4,6 +4,7 @@ import { powerOf } from './specs.ts';
 import { TOWER } from './tower.ts';
 import { approachSpeed, driftHold, groupFor, settleSpeed, thrustFor, waitHeight } from './autopilot.ts';
 import { climbAngle, climbThrottle, foresee, reserve, STACK, type Climb } from './ascent.ts';
+import { insertion, TARGET } from './insertion.ts';
 import type { Sim } from './sim.ts';
 
 /** One box of the path. */
@@ -189,6 +190,7 @@ export class Guide {
 
 /** Where the boostback burn wants the nose, while there is still a burn to make. */
 export function pointing(s: Sim): { dir: Vector3; off: number } | null {
+  if (s.ascending && !s.finished && s.orbitAt < 0 && !insertion(s).done) { const dir = s.node.clone().normalize(); return { dir, off: Math.acos(clamp(nose.set(0, 1, 0).applyQuaternion(s.q).dot(dir), -1, 1)) / DEG }; }
   if (s.finished || !s.separated || !outbound(s)) return null;
   const dv = s.node.length();
   if (dv < 25) return null;
@@ -237,9 +239,22 @@ function launchInfo(s: Sim): BurnInfo {
   };
 }
 
+function orbitInfo(s: Sim): BurnInfo | null {
+  if (s.orbitAt >= 0) return null;
+  const g = insertion(s), o = s.orbit(), high = `High point ${Math.round(o.apo / 1000).toLocaleString('en-US')} km`, low = `Low point ${Math.round(o.peri / 1000).toLocaleString('en-US').replace('-', '−')} km`;
+  if (g.done || o.peri > TARGET.floor) return s.ignited ? { title: 'Orbit burn', value: 'Cut now', fill: 0, tone: 'now', left: 'Press X', right: '', note: `${low}, ${high.toLowerCase()}` } : null;
+  const t = Math.round(g.left), now = powerOf(s.input.throttle, s.spec.minThrottle), want = powerOf(g.throttle, s.spec.minThrottle);
+  return {
+    title: 'Orbit burn', value: t < 10 ? `Cut in ${g.left.toFixed(1)} s` : `${Math.floor(t / 60)}:${String(t % 60).padStart(2, '0')} to go`, fill: clamp(g.left / 340, 0, 1), tone: t < 10 ? 'warn' : 'calm',
+    left: high, right: !s.ignited ? 'Engines off' : now > want + 0.12 ? `Throttle ${Math.round(want * 20) * 5}%` : s.group !== 3 ? 'Press 3 for all 6' : 'Full power',
+    note: !s.ignited ? 'Light with Z' : s.mode === 'node' ? 'Following the climb to orbit' : 'Press 7 to follow the climb',
+  };
+}
+
 /** What the burn counter says, or null when no burn is near. */
 export function burnInfo(s: Sim): BurnInfo | null {
   if (s.stacked && !s.finished) return launchInfo(s);
+  if (s.ascending && !s.finished) return orbitInfo(s);
   if (s.finished || !s.separated || !s.pred) return null;
   const ship = s.spec.kind === 'ship', p = s.pred;
   if (outbound(s)) {

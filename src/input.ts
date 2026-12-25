@@ -2,16 +2,16 @@ import type { SasMode, Sim } from './sim/sim.ts';
 import { clamp } from './sim/world.ts';
 
 export type Action =
-  | { type: 'pause' } | { type: 'restart' } | { type: 'camera' } | { type: 'recentre' } | { type: 'hud' } | { type: 'autopilot' } | { type: 'assist' } | { type: 'warp'; d: number };
+  | { type: 'pause' } | { type: 'restart' } | { type: 'camera' } | { type: 'recentre' } | { type: 'hud' } | { type: 'autopilot' } | { type: 'assist' } | { type: 'map' } | { type: 'warp'; d: number };
 
 const AXES: Record<string, ['pitch' | 'yaw' | 'roll', number]> = {
   KeyW: ['pitch', 1], KeyS: ['pitch', -1], KeyD: ['yaw', 1], KeyA: ['yaw', -1], KeyE: ['roll', 1], KeyQ: ['roll', -1],
 };
 const UP = ['ShiftLeft', 'ShiftRight'], DOWN = ['ControlLeft', 'ControlRight'];
 /** SAS modes on the number row, after the three engine groups. */
-export const MODE_KEYS = (kind: 'booster' | 'ship', stacked = false): [string, SasMode, string][] => [
+export const MODE_KEYS = (kind: 'booster' | 'ship', climbing = false): [string, SasMode, string][] => [
   ['4', 'hold', 'Hold'], ['5', 'retro', 'Retrograde'], ['6', 'up', 'Upright'],
-  kind === 'booster' ? ['7', 'node', stacked ? 'Ascent' : 'Boostback'] : ['7', 'belly', 'Bellyflop'], ['8', 'pro', 'Prograde'],
+  kind === 'booster' ? ['7', 'node', climbing ? 'Ascent' : 'Boostback'] : climbing ? ['7', 'node', 'Ascent'] : ['7', 'belly', 'Bellyflop'], ['8', 'pro', 'Prograde'],
 ];
 
 export class Input {
@@ -30,7 +30,7 @@ export class Input {
     const s = this.sim();
     const c = e.code;
     const tick = c === 'Backquote' || e.key === '`';
-    if (tick || c in AXES || /^(Digit[1-8]|Space|Backspace|ShiftLeft|ShiftRight|ControlLeft|ControlRight|Comma|Period|Key[RFZXTGVCPHB]|Escape)$/.test(c)) e.preventDefault();
+    if (tick || c in AXES || /^(Digit[1-8]|Space|Backspace|ShiftLeft|ShiftRight|ControlLeft|ControlRight|Comma|Period|Key[RFZXTGVCPHBM]|Escape)$/.test(c)) e.preventDefault();
     this.down.add(c);
     if (e.repeat) return;
     if (tick && c !== 'Backquote') return this.act({ type: 'autopilot' }); // some layouts move the key
@@ -41,6 +41,7 @@ export class Input {
       case 'KeyV': return this.act({ type: 'camera' });
       case 'KeyC': return this.act({ type: 'recentre' });
       case 'KeyB': return this.act({ type: 'assist' });
+      case 'KeyM': return this.act({ type: 'map' });
       case 'KeyH': return this.act({ type: 'hud' });
       case 'Comma': return this.act({ type: 'warp', d: -1 });
       case 'Period': return this.act({ type: 'warp', d: 1 });
@@ -49,7 +50,7 @@ export class Input {
     // touching any flight control hands the vehicle back to the player
     if (this.onAuto() && (c in AXES || /^(Digit[1-8]|Space|Key[RZXT]|(Shift|Control)(Left|Right))$/.test(c))) this.act({ type: 'autopilot' });
     if (/^Digit[1-3]$/.test(c)) return s.setGroup(+c[5]);
-    if (/^Digit[4-8]$/.test(c)) return s.setMode(MODE_KEYS(s.spec.kind)[+c[5] - 4][1]);
+    if (/^Digit[4-8]$/.test(c)) return s.setMode(MODE_KEYS(s.spec.kind, s.ascending)[+c[5] - 4][1]);
     // As in KSP, the throttle is the ignition: opening it lights the engines, closing it shuts them down.
     if (c === 'KeyZ') { s.input.throttle = 1; return s.ignite(); }
     if (c === 'KeyX') return this.cut(s);

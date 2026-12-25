@@ -3,6 +3,8 @@ import type { Sim } from '../sim/sim.ts';
 import { clamp, DEG, groundXZ } from '../sim/world.ts';
 import { TOWER } from '../sim/tower.ts';
 import { climbAngle, reserve, STACK } from '../sim/ascent.ts';
+import { insertion, TARGET } from '../sim/insertion.ts';
+import { drawMap, km } from './map.ts';
 import { powerOf, type EngineDef } from '../sim/specs.ts';
 import { MODE_KEYS } from '../input.ts';
 import { drawNavball, fit } from './navball.ts';
@@ -48,9 +50,10 @@ export class Hud {
     this.ownDots = [...$('own-eng').querySelectorAll<SVGElement>('.en')];
     const rows: [string, string, 'text' | 'bar'][] = b
       ? [['Speed', 'o-speed', 'text'], ['Altitude', 'o-alt', 'text']]
+      : s.ascending ? [['High point', 'w-apo', 'text'], ['Low point', 'w-peri', 'text'], ['Speed to add', 'w-dv', 'text'], ['Load', 'w-g', 'text'], ['Super Heavy', 'w-mate', 'text']]
       : [['Angle of attack', 'aoa', 'text'], ['Mach', 'mach', 'text'], ['Load', 'gload', 'text'], ['Heating', 'heat', 'bar'], ['Heat shield', 'shield', 'bar']];
     const dl = $('second'); dl.replaceChildren();
-    const head = document.createElement('dd'); head.className = 'head'; head.id = 'o-head'; head.textContent = !b ? 'Re-entry' : s.stacked ? 'Starship, on top' : 'Starship, to orbit'; dl.append(head);
+    const head = document.createElement('dd'); head.className = 'head'; head.id = 'o-head'; head.textContent = !b ? (s.ascending ? 'To orbit' : 'Re-entry') : s.stacked ? 'Starship, on top' : 'Starship, to orbit'; dl.append(head);
     for (const [label, id, kind] of rows) {
       const dt = document.createElement('dt'), dd = document.createElement('dd'); dt.textContent = label;
       if (kind === 'bar') { const u = document.createElement('u'), f = document.createElement('s'); f.id = id; u.append(f); dd.append(u); } else dd.id = id;
@@ -58,7 +61,7 @@ export class Hud {
     }
     this.stackedUp = s.stacked;
     const m = $('modes'); m.replaceChildren(); this.modes = [];
-    for (const [k, mode, label] of MODE_KEYS(s.spec.kind, s.stacked)) {
+    for (const [k, mode, label] of MODE_KEYS(s.spec.kind, s.stacked || s.ascending)) {
       const el = document.createElement('button');
       el.type = 'button'; el.tabIndex = -1;
       const kb = document.createElement('kbd'); kb.textContent = k; el.append(kb, label);
@@ -94,7 +97,7 @@ export class Hud {
     set('alt-u', s.alt >= 1000 ? 'km' : 'm');
     const f = clamp(s.prop / s.propStart, 0, 1);
     $('prop-bar').style.transform = `scaleX(${f})`;
-    $('fuel').classList.toggle('low', s.prop < s.propStart * (booster ? 0.08 : 0.25));
+    $('fuel').classList.toggle('low', s.prop < s.propStart * (booster ? 0.08 : s.ascending ? 0.03 : 0.25));
     set('prop', `${(s.prop / 1000).toFixed(0)} t left`);
     s.engines.forEach((e, i) => this.ownDots[i]?.classList.toggle('lit', e.level > 0.05));
 
@@ -111,8 +114,8 @@ export class Hud {
     set('thr-n', s.ignited ? `${Math.round(pw * 100)}%` : 'Off');
     const n = s.spec.groups[s.group - 1].length;
     set('lit', String(s.lit));
-    set('twr', ((n * powerOf(s.input.throttle, s.spec.minThrottle) * s.spec.thrustSL) / (s.mass * 9.807)).toFixed(2));
-    if (this.stackedUp !== s.stacked) { this.stackedUp = s.stacked; const e = this.modes.find((m) => m[1] === 'node')?.[0].lastChild; if (e) e.textContent = s.stacked ? 'Ascent' : 'Boostback'; set('o-head', s.stacked ? 'Starship, on top' : 'Starship, to orbit'); }
+    set('twr', ((n * powerOf(s.input.throttle, s.spec.minThrottle) * (s.ascending ? s.spec.thrustVac : s.spec.thrustSL)) / (s.mass * 9.807)).toFixed(2));
+    if (this.stackedUp !== s.stacked && booster) { this.stackedUp = s.stacked; const e = this.modes.find((m) => m[1] === 'node')?.[0].lastChild; if (e) e.textContent = s.stacked ? 'Ascent' : 'Boostback'; set('o-head', s.stacked ? 'Starship, on top' : 'Starship, to orbit'); }
     for (const [el, m] of this.modes) el.classList.toggle('on', s.sas && s.mode === m);
     $('groups').querySelectorAll('button').forEach((b) => b.classList.toggle('on', +(b.dataset.g ?? 0) === s.group));
     $('sas').classList.toggle('on', s.sas); $('rcs').classList.toggle('on', s.rcs);
@@ -120,6 +123,10 @@ export class Hud {
     if (booster) {
       const o = s.other;
       set('o-speed', `${Math.round(o.speed * 3.6).toLocaleString('en-US')} km/h`); set('o-alt', `${(o.alt / 1000).toFixed(0)} km`);
+    } else if (s.ascending) {
+      const o = s.orbit(), g = insertion(s).gap, m = s.mate;
+      set('w-apo', km(o.apo)); set('w-peri', km(o.peri)); set('w-dv', s.orbitAt >= 0 ? 'None' : `${Math.round(Math.max(g, 0)).toLocaleString('en-US')} m/s`); set('w-g', `${s.gLoad.toFixed(1)} g`);
+      set('o-head', s.orbitAt >= 0 ? 'In orbit' : 'To orbit'); set('w-mate', !m ? '' : m.outcome === 'caught' ? 'Caught' : m.finished ? 'Lost' : m.alt > 45e3 || m.vs > 0 ? 'Flying home' : m.ignited ? 'Landing burn' : 'Falling to the tower');
     } else {
       set('aoa', `${((s.mode === 'belly' ? s.aoa : Math.acos(clamp(new Vector3(0, 1, 0).applyQuaternion(s.q).dot(s.va) / Math.max(s.va.length(), 1), -1, 1))) / DEG).toFixed(0)}°`);
       set('mach', s.mach.toFixed(s.mach < 10 ? 1 : 0)); set('gload', `${s.gLoad.toFixed(1)} g`);
@@ -128,12 +135,26 @@ export class Hud {
       $('shield').style.background = s.heatDamage > 0.5 ? BAD : s.heatDamage > 0.15 ? WARN : '';
     }
 
-    drawNavball($<HTMLCanvasElement>('ball'), s, this.guidance && booster);
-    const c = s.pointAt(s.spec.catchY), close = s.separated && Math.hypot(c.x - TOWER.catchX, c.z) < 330 && s.alt < 900;
-    if (close) this.arms(s, c, viewAz); else this.impact(s, viewAz);
+    drawNavball($<HTMLCanvasElement>('ball'), s, this.guidance && (booster || (s.ascending && s.orbitAt < 0)));
+    const c = s.pointAt(s.spec.catchY), close = s.separated && !s.ascending && Math.hypot(c.x - TOWER.catchX, c.z) < 330 && s.alt < 900;
+    this.mapped(s);
+    if (s.ascending) this.around(s); else if (close) this.arms(s, c, viewAz); else this.impact(s, viewAz);
     this.markers(s, cam, camPos, close);
     this.slow -= dt;
     if (this.slow <= 0) { this.slow = 0.15; set('hint', s.finished ? '' : pilot !== null ? `Autopilot: ${pilot}` : this.guidance ? this.hint(s, close) : ''); }
+  }
+
+  /** The map is open. */
+  map = false;
+  private mapped(s: Sim) {
+    const c = $<HTMLCanvasElement>('map'), on = this.map && s.ascending; if (c.hidden === on) c.hidden = !on;
+    if (on) { const [x, w, h] = fit(c); x.clearRect(0, 0, w, h); drawMap(x, w, h, s, true); }
+  }
+  /** Side panel on the way to orbit: the Earth and the path round it. */
+  private around(s: Sim) {
+    const [x, w, h] = fit($<HTMLCanvasElement>('panel')); x.clearRect(0, 0, w, h); drawMap(x, w, h, s, false);
+    const o = s.orbit(), up = s.orbitAt >= 0, r = s.met - s.orbitAt;
+    this.side(up ? 'In orbit' : 'Path', up ? `${km(o.peri)} by ${km(o.apo)}` : o.peri > 0 ? 'Nearly there' : 'Not in orbit yet', up ? GOOD : '', up ? (r > o.period ? `${(r / o.period).toFixed(1)} times round` : `Once round in ${Math.round(o.period / 60)} min`) : 'M opens the map');
   }
 
   // --- side panel: impact point, then the arms ----------------------------------------------------
@@ -223,7 +244,7 @@ export class Hud {
     };
     x.font = '500 13px "Barlow Semi Condensed", sans-serif'; x.textAlign = 'center'; x.shadowColor = 'rgba(0,0,0,.9)'; x.shadowBlur = 4;
     const t = put(TOWER.catchX, TOWER.railY, 0);
-    if (t && t.d > 420 && !s.stacked) { x.strokeStyle = x.fillStyle = '#f58bd8'; x.lineWidth = 1.8; x.strokeRect(t.x - 7, t.y - 7, 14, 14); x.fillText(`Tower ${fmtDist(t.d)}`, t.x, t.y - 14); }
+    if (t && t.d > 420 && !s.stacked && !s.ascending) { x.strokeStyle = x.fillStyle = '#f58bd8'; x.lineWidth = 1.8; x.strokeRect(t.x - 7, t.y - 7, 14, 14); x.fillText(`Tower ${fmtDist(t.d)}`, t.x, t.y - 14); }
     const p = s.pred;
     if (p && !s.stacked && Math.hypot(p.x, p.z) < 60000 && s.alt < 45000 && !close) {
       const i = put(p.x, 2, p.z);
@@ -232,6 +253,19 @@ export class Hud {
   }
 
   // --- coaching -----------------------------------------------------------------------------------
+
+  private orbitHint(s: Sim): string {
+    if (s.orbitAt >= 0) return s.mate && !s.mate.finished ? 'In orbit. Time warp opens up once Super Heavy is home' : 'In orbit. Press . to speed up time, M for the map, Esc for the menu';
+    const g = insertion(s), o = s.orbit();
+    if (!s.ignited) return s.prop <= 0 ? 'Out of propellant, short of orbit' : o.peri > -200e3 ? 'Not quite an orbit. Light the engines again with Z' : 'Engines are off. Press Z';
+    if (g.done || o.peri > TARGET.alt - 12e3) return 'That is an orbit. Cut the engines with X';
+    if (s.gLoad > 3.7) return 'Heavy load. Ease off with Ctrl';
+    if (g.left < 12) return 'Get ready to cut the engines with X';
+    if (s.group !== 3) return 'Press 3 for all six engines';
+    if (s.mode === 'node') return 'Climbing to orbit. Ease off with Ctrl as it gets lighter';
+    const off = Math.acos(clamp(new Vector3(0, 1, 0).applyQuaternion(s.q).dot(g.dir), -1, 1)) / DEG;
+    return off > 6 ? 'Point at the blue marker, or press 7 to follow the climb' : 'On the climb. Keep the nose on the blue marker as it sinks to the horizon';
+  }
 
   private launchHint(s: Sim): string {
     if (s.held) {
@@ -252,6 +286,7 @@ export class Hud {
 
   private hint(s: Sim, close: boolean): string {
     if (s.finished) return '';
+    if (s.ascending) return this.orbitHint(s);
     const p = s.pred!, b = s.spec.kind === 'booster';
     const nose = new Vector3(0, 1, 0).applyQuaternion(s.q);
     if (b) {

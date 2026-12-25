@@ -6,6 +6,7 @@ import { buildDunes } from './dunes.ts';
 import { Steam } from './steam.ts';
 import { Particles, Plasma, Plume } from './fx.ts';
 import { RcsJets } from './rcs.ts';
+import { Column, Mist } from './launch.ts';
 import { surf, ultraPatch } from './materials.ts';
 import { lit, softShadows, ultraFor } from './ultra/materials.ts';
 import { UltraPlasma, UltraPlume, Vapour } from './ultra/fx.ts';
@@ -35,6 +36,8 @@ export class View {
   readonly site = new Site();
   readonly particles: Particles;
   private readonly jets: RcsJets;
+  private readonly column: Column;
+  private readonly mist: Mist;
   readonly origin = new Vector3();
   private readonly booster = buildBooster();
   private readonly ship = buildShip();
@@ -58,7 +61,7 @@ export class View {
   /** The active camera is bolted to a vehicle. */
   hullCam = false;
   private wasLit = false; private after = 0; private linger = 0;
-  private acc = { dust: 0, rcs: 0, stage: 0, vent: 0, burn: 0, jet: 0, grit: 0, ember: 0 };
+  private acc = { dust: 0, rcs: 0, stage: 0, vent: 0, burn: 0, jet: 0, jet2: 0, grit: 0, ember: 0 };
   private burnT = 0;
   private readonly crashPos = new Vector3();
   private crashWater = false;
@@ -72,9 +75,10 @@ export class View {
     this.plasma = new Plasma(fxu);
     this.particles = new Particles(4000, fxu);
     this.jets = new RcsJets(fxu, this.particles.m.uniforms);
+    this.column = new Column(fxu, this.particles.m.uniforms); this.mist = new Mist(fxu, this.particles.m.uniforms);
     pipe.u.tSteam.value = this.steamStd.tex;
     scene.add(this.site.far);
-    fx.add(this.boosterPlume.mesh, this.shipPlume.mesh, this.plasma.mesh, this.particles.mesh, this.jets.mesh);
+    fx.add(this.boosterPlume.mesh, this.shipPlume.mesh, this.plasma.mesh, this.particles.mesh, this.jets.mesh, this.column.mesh, this.mist.mesh);
     const L = this.sunLight;
     L.castShadow = true; L.shadow.normalBias = 0.12; L.shadow.bias = -0.0002; L.shadow.radius = 2.5;
     const c = L.shadow.camera; c.left = c.bottom = -135; c.right = c.top = 135; c.near = 10; c.far = 900;
@@ -92,7 +96,7 @@ export class View {
   setExtreme(on: boolean) {
     if (on !== this.extreme) {
       this.extreme = on;
-      for (const f of [this.boosterPlume, this.shipPlume, this.particles, this.jets]) f.setExtreme(on);
+      for (const f of [this.boosterPlume, this.shipPlume, this.particles, this.jets, this.column, this.mist]) f.setExtreme(on);
       this.steam.clear();
       this.setTime(this.tod);
     }
@@ -183,14 +187,17 @@ export class View {
   reset(s: Sim) {
     apron.uBurn.value = 0.75; apron.uWet.value = apron.uHotPad.value = 0;
     this.particles.clear(); this.steam.clear(); this.jets.fit(s.spec.kind); this.burnT = 0; this.after = 0; this.wasLit = false; this.linger = 0;
-    this.acc = { dust: 0, rcs: 0, stage: 0, vent: 0, burn: 0, jet: 0, grit: 0, ember: 0 };
+    this.acc = { dust: 0, rcs: 0, stage: 0, vent: 0, burn: 0, jet: 0, jet2: 0, grit: 0, ember: 0 };
     surf.uScorch.value = s.spec.kind === 'booster' ? 0.55 : 0.3;
     this.pipe.u.uCover.value = { calm: this.extreme ? 0.35 : 0.36, breezy: 0.45, strong: 0.55 }[s.wind.level];
   }
 
+  /** Carry on with another vehicle from the same flight. */
+  follow(s: Sim) { this.jets.fit(s.spec.kind); this.after = 0; this.wasLit = false; }
+
   /** Build every shader before play starts. */
   prime() {
-    const all = [this.booster.root, this.ship.root, this.site.group, this.boosterPlume.mesh, this.shipPlume.mesh, this.plasma.mesh, this.particles.mesh, this.jets.mesh, ...(this.ultra && this.uFx ? Object.values(this.uFx).map((x) => x.mesh) : [])];
+    const all = [this.booster.root, this.ship.root, this.site.group, this.boosterPlume.mesh, this.shipPlume.mesh, this.plasma.mesh, this.particles.mesh, this.jets.mesh, this.column.mesh, this.mist.mesh, ...(this.ultra && this.uFx ? Object.values(this.uFx).map((x) => x.mesh) : [])];
     const was = all.map((o) => o.visible);
     all.forEach((o) => { o.visible = true; });
     this.pipe.renderer.compile(this.pipe.scene, this.pipe.camera);
@@ -281,8 +288,8 @@ export class View {
       this.acc.dust += dt * 95 * k;
       while (this.acc.dust > 1) {
         this.acc.dust--;
-        const a = Math.random() * 6.283, sp = (26 + Math.random() * 46) * Math.sqrt(k), steam = sea || Math.random() < 0.55;
-        P.emit({ pos: new Vector3(x + Math.sin(a) * 7, 1.5 + Math.random() * 5, z + Math.cos(a) * 7), vel: new Vector3(Math.sin(a) * sp, 2 + Math.random() * 9, Math.cos(a) * sp), size: 4 + Math.random() * 4, grow: 6 + Math.random() * 7, life: 4 + Math.random() * 5, color: steam ? [0.86, 0.85, 0.84] : [0.50, 0.42, 0.33], alpha: 0.34, drag: 0.95, rise: 1.7 });
+        const big = s.stacked, a = big ? (Math.random() < 0.5 ? 0 : Math.PI) + rnd(1.0) : Math.random() * 6.283, sp = (26 + Math.random() * (big ? 80 : 46)) * Math.sqrt(k), steam = sea || Math.random() < 0.55;
+        P.emit({ pos: new Vector3(x + Math.sin(a) * 7, 1.5 + Math.random() * 5, z + Math.cos(a) * 7), vel: new Vector3(Math.sin(a) * sp, 2 + Math.random() * 9, Math.cos(a) * sp), size: (4 + Math.random() * 4) * (big ? 2.2 : 1), grow: 6 + Math.random() * 7, life: (4 + Math.random() * 5) * (big ? 2 : 1), color: steam ? [0.86, 0.85, 0.84] : [0.50, 0.42, 0.33], alpha: big ? 0.2 : 0.34, drag: big ? 0.6 : 0.95, rise: big ? 5 + Math.random() * 6 : 1.7 });
       }
     }
     // cold vapour from the vents after the catch, and while falling
@@ -298,7 +305,9 @@ export class View {
 
   /** Water from the deck and exhaust in the trench: two great billows, one out of each side of the mount. */
   private padSteam(s: Sim, low: number, dt: number) {
-    const k = s.thrust > 0 ? clamp(s.thrust / 8e6, 0.35, s.stacked ? 2.6 : 1.7) * smoothstep(420, 120, low) : 0;
+    const huge = s.stacked && s.lit > 12 ? smoothstep(520, 160, low) : 0;
+    if (huge > 0) this.liftoffCloud(huge, dt);
+    const k = s.thrust > 0 ? clamp(s.thrust / 8e6, 0.35, 1.7) * smoothstep(420, 120, low) : 0;
     this.linger = k > 0.05 ? 1 : Math.max(0, this.linger - dt / 6);
     const rate = Math.max(k * 10, this.linger * 3.5);
     this.acc.dust += dt * rate;
@@ -313,6 +322,16 @@ export class View {
       if (Math.random() < 0.8) st.emit(mx + sx * 20 + rnd(16), 5, sz * 26 + rnd(16), sx * sp * 1.1 + rnd(12), 0, sz * sp * 1.1, 7, 2.4, 18, 0.8, 0.2);
     }
     if (this.ultra) this.padJet(k, dt, mx);
+  }
+
+  /** All the engines at once: the trench throws a wall of cloud out of each end that turns and climbs past the tower. */
+  private liftoffCloud(k: number, dt: number) {
+    const mx = TOWER.catchX + 1; this.acc.jet2 += dt * 15 * k;
+    while (this.acc.jet2 > 1) {
+      this.acc.jet2--;
+      const side = Math.random() < 0.5 ? 0 : Math.PI, a = side + (Math.random() + Math.random() - 1) * 0.75, sx = Math.sin(a), sz = Math.cos(a), r = Math.random(), sp = 70 + 105 * r;
+      this.steam.emit(mx + sx * 22, 9 + Math.random() * 8, sz * 26, sx * sp, 2, sz * sp, 12 + 5 * Math.random(), 8 + 4 * Math.random(), 22 + 12 * Math.random(), 1.3, 2.0 + 2.6 * Math.random());
+    }
   }
 
   /** Ultra: the wall jet. Exhaust that meets the deck turns and runs out flat in every direction, carrying dust, grit and spray. */
@@ -374,13 +393,17 @@ export class View {
       this.ship.root.visible = otherD < 60000;
       this.ship.root.position.copy(s.other.pos).sub(O); this.ship.root.quaternion.copy(s.other.q);
       this.ship.root.userData.nose = Y; this.ship.update(s);
-    } else this.booster.root.visible = false;
+    } else {
+      const m = s.mate, d = m ? m.pos.distanceTo(cam) : 1e9; this.booster.root.visible = d < 60000 && m!.outcome !== 'crashed';
+      if (m && this.booster.root.visible) { this.booster.root.position.copy(m.pointAt(0, new Vector3())).sub(O); this.booster.root.quaternion.copy(m.q); this.booster.update(m); }
+    }
 
     // hull state: heat, scorching, and the direction the air is coming from
-    surf.uChar.value = booster ? 0 : 0.12 + 0.88 * smoothstep(60e3, 40e3, s.alt);
+    surf.uChar.value = booster ? 0 : s.ascending ? 0.04 : 0.12 + 0.88 * smoothstep(60e3, 40e3, s.alt);
     surf.uPlasma.value = booster || gone ? 0 : clamp(s.heat, 0, 1) ** 2 * (this.look.night ? 0.1 : 0.7);
     if (!booster) surf.uFlowB.value.copy(s.va).normalize().applyQuaternion(q2.copy(s.q).invert());
     surf.uFrost.value = booster ? 1 : 0;
+    const full = booster && s.propStart > 1e6 ? smoothstep(0.02, 0.35, s.prop / s.propStart) : 0; surf.uLoaded.value = full;
 
     // leftover propellant burns lazily below the engines for a few seconds after shutdown
     const lit = s.lit > 0;
@@ -401,11 +424,18 @@ export class View {
     const mine = booster ? bp : sp;
     mine.after = this.extreme ? this.after * (0.72 + 0.28 * Math.sin(this.time * 5.1) * Math.sin(this.time * 3.3)) : 0;
     mine.update(lv, nozzle, q1, camRel, press, wrap, steps, gain);
+    // with all its engines lit the exhaust joins into one long flame, until the air gets too thin to feed it
+    const many = booster && !gone ? smoothstep(16, 30, s.lit) * clamp(s.thrust / 7.5e7, 0, 1) : 0, high = smoothstep(2500, 13e3, s.alt);
+    this.column.update(many * smoothstep(34e3, 17e3, s.alt), high, nozzle, q1, camRel, P.sun, Math.round(steps * 0.9), gain);
+    const damp = smoothstep(9500, 5500, s.alt), collar = s.stacked ? damp * smoothstep(0.88, 0.97, s.mach) * smoothstep(1.16, 1.03, s.mach) : 0;
+    this.mist.update(s.stacked ? full * smoothstep(12e3, 3500, s.alt) * (s.ignited ? 1 : 0.4) : 0, collar, s.speed, base, s.q, camRel, P.sun, Math.round(steps * 0.75));
     if (booster) {
       const o = s.other, k = smoothstep(0.6, 1.9, s.stageClock) * (otherD < 220000 ? 1 : 0);
       const at = a2.set(0, 0.2, 0).applyQuaternion(o.q).add(o.pos).sub(O);
       const early = 1 - smoothstep(HOT_END - 0.3, HOT_END + 1.4, s.stageClock);
       sp.update(SHIP.engines.map(() => k), at, o.q, camRel, 8 + early * 2600, 0, steps, gain * (1 - early * 0.35));
+    } else if (this.booster.root.visible && s.mate) {
+      const m = s.mate; bp.update(m.engines.map((e) => e.level), a2.copy(this.booster.root.position), m.q, camRel, m.air.p, 0, steps, gain);
     } else bp.mesh.visible = false;
 
     // re-entry glow
@@ -429,10 +459,11 @@ export class View {
     const down = a3.copy(Y).applyQuaternion(s.q).negate();
     this.fire.position.copy(nozzle).addScaledVector(down, 14 + 6 * pw);
     this.fire.color = new Color(1, 0.66, 0.42);
+    const lift = s.stacked ? 1 + 2.6 * smoothstep(420, 60, s.alt - s.com) : 1; // the whole cloud is lit from within
     this.fire.intensity = 5200 * Math.sqrt(pw) * flick * (night ? 0.12 : 1);
     if (gone && this.burnT > 0) { this.fire.position.copy(this.crashPos).sub(O).add(a3.set(0, 25, 0)); this.fire.intensity = 26000 * Math.exp(-(14 - this.burnT) * 0.9) * (night ? 0.12 : 1); }
     u.uFirePos.value.copy(this.fire.position).add(O);
-    u.uFireCol.value.set(1, 0.62, 0.36).multiplyScalar(this.fire.intensity * 9);
+    u.uFireCol.value.set(1, 0.62 - 0.12 * (lift - 1) / 2.6, 0.36 - 0.16 * (lift - 1) / 2.6).multiplyScalar(this.fire.intensity * 9 * lift);
     for (const f of this.floods) {
       f.position.copy(f.userData.at as Vector3).sub(O); f.target.position.set(6, 98, 0).sub(O);
       f.intensity = night * (this.ultra ? 6500 : 17000);

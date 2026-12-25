@@ -4,6 +4,7 @@ import { altitude, atmosphere, groundXZ, R_EARTH } from '../src/sim/world.ts';
 import { DT, Sim } from '../src/sim/sim.ts';
 import { scoreCatch } from '../src/sim/score.ts';
 import { TOWER } from '../src/sim/tower.ts';
+import { Autopilot } from '../src/sim/autopilot.ts';
 
 const run = (s: Sim, until: number, each: (s: Sim) => void = () => {}) => { while (s.t < until && !s.finished) { each(s); s.step(DT); } return s; };
 
@@ -75,5 +76,13 @@ describe('catch', () => {
     const c = { kind: 'ship', wind: 'calm', x: 0, z: 0, v: 0.5, tilt: 0, roll: 0, propLeft: 0.6 } as const;
     expect(scoreCatch(c).total).toBe(1000);
     expect(scoreCatch({ ...c, x: 7, v: 5, tilt: 0.12, propLeft: 0.02 }).total).toBeLessThan(350);
+  });
+});
+
+describe('after the catch', () => {
+  for (const kind of ['booster', 'ship'] as const) it(`the ${kind} stays on the arms in a strong wind`, () => {
+    const s = new Sim({ scenario: kind, wind: 'strong', seed: 3 }), a = new Autopilot(s); while (!s.finished) { a.update(); s.step(); }
+    expect(s.outcome).toBe('caught'); const at = s.pos.clone(); for (let i = 0; i < 300 * 120; i++) s.step();
+    expect(s.outcome).toBe('caught'); expect(s.pos.distanceTo(at)).toBe(0); expect(s.lit).toBe(0);
   });
 });

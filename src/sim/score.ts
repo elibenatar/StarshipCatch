@@ -37,3 +37,16 @@ export function scoreCatch(c: CatchInput): CatchReport {
   const grade = total >= 930 ? 'S' : total >= 820 ? 'A' : total >= 680 ? 'B' : total >= 520 ? 'C' : 'D';
   return { ...c, offset, parts, total, grade };
 }
+
+export interface OrbitInput { peri: number; apo: number; target: number; propLeft: number; wind: WindLevel; fuel: FuelMargin; /** How the booster's flight home ended, or null while it is still flying. */ booster: string | null }
+export function scoreOrbit(o: OrbitInput): CatchReport {
+  const high = Math.max(Math.abs(o.peri - o.target), Math.abs(o.apo - o.target)) / 1e3, round = (o.apo - o.peri) / 1e3;
+  const parts = [
+    { label: 'Height', value: `Within ${high.toFixed(0)} km of ${(o.target / 1e3).toFixed(0)} km`, max: 350, points: 350 * fall(high, 6, 90) },
+    { label: 'Shape', value: `${(o.peri / 1e3).toFixed(0)} by ${(o.apo / 1e3).toFixed(0)} km`, max: 250, points: 250 * fall(round, 8, 120) },
+    { label: 'Propellant', value: `${(o.propLeft / 1e3).toFixed(0)} t left`, max: 200, points: 200 * clamp(o.propLeft / 55e3, 0, 1) },
+    { label: 'Super Heavy', value: o.booster === 'caught' ? 'Caught' : o.booster === null ? 'Still flying' : 'Lost', max: 200, points: o.booster === 'caught' ? 200 : 0 },
+  ].map((p) => ({ ...p, points: Math.round(p.points) }));
+  const total = Math.min(1000, Math.round(parts.reduce((s, p) => s + p.points, 0) * WIND_BONUS[o.wind] * FUEL_BONUS[o.fuel])), grade = total >= 930 ? 'S' : total >= 820 ? 'A' : total >= 680 ? 'B' : total >= 520 ? 'C' : 'D';
+  return { kind: 'ship', wind: o.wind, x: 0, z: 0, v: 0, tilt: 0, roll: 0, propLeft: o.propLeft, offset: 0, parts, total, grade };
+}

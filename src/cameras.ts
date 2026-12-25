@@ -30,6 +30,8 @@ export class Cameras {
   private free: { az: number; el: number } | null = null;
   /** The view as shown, which glides after the above. Headings run on past a full turn, so easing never goes the long way. */
   private vAz = 0; private vEl = 0.2;
+  private was: Sim | null = null;
+  private readonly lag = new Vector3();
   private tall = 0;
   private zoom = 1; private vZoom = 1; private orbiting = false;
   /** Lowest elevation that keeps the camera above ground. */
@@ -74,7 +76,7 @@ export class Cameras {
   /** Heading and elevation the chase camera settles to in each phase of flight. */
   private auto(s: Sim): [number, number] {
     const [az, el] = this.plain(s), booster = s.spec.kind === 'booster';
-    if (!this.assist || !s.separated || s.vs > 0 && s.alt > 20e3 || s.outcome !== 'flying') return [az, el];
+    if (!this.assist || !s.separated || s.ascending || s.vs > 0 && s.alt > 20e3 || s.outcome !== 'flying') return [az, el];
     // look down the path in the fall, then ease out to see the arms over the top of the vehicle
     const h = s.pointAt(s.spec.catchY).y - TOWER.railY, fall = clamp(Math.asin(clamp(-s.vs / Math.max(s.speed, 1), 0, 1)) + 9 * DEG, 14 * DEG, 81 * DEG);
     const k = smoothstep(90, 650, h) * smoothstep(12, 60, s.speed), into = booster ? smoothstep(60e3, 40e3, s.alt) : 1;
@@ -82,6 +84,7 @@ export class Cameras {
     return [heading, lerp(el, lerp(38 * DEG, fall, k), into)];
   }
   private plain(s: Sim): [number, number] {
+    if (s.ascending) return [34 * DEG, 11 * DEG];
     if (s.stageClock < 0) return [8 * DEG, lerp(2, 9, smoothstep(300, 9000, s.alt)) * DEG]; // from the south, leaning away to the right
     if (s.spec.kind === 'booster') {
       // side-on for staging and boostback, then from the sea looking in at the tower
@@ -95,13 +98,18 @@ export class Cameras {
 
   /** dt runs with the flight; `hand` is the time by which the mouse is followed, which goes on in a pause. */
   update(s: Sim, cam: PerspectiveCamera, dt: number, menuOrbit = -1, hand = dt) {
+    if (this.was && this.was !== s && !this.fresh && s.mate === this.was) {
+      // carried over from one vehicle to the other: slide across instead of jumping
+      this.lag.copy(this.was.pointAt(this.was.spec.length * 0.5)).sub(s.pointAt(s.spec.length * 0.46)); this.index = 0; if (this.lag.length() > 1500) this.lag.set(0, 0, 0);
+    } else if (this.fresh) this.lag.set(0, 0, 0);
+    this.was = s; this.lag.multiplyScalar(Math.exp(-hand * 1.6));
     this.kind = s.spec.kind;
     if (this.name === 'Ship' && !this.shipNear(s)) { this.index = 0; this.fresh = true; }
     const booster = s.spec.kind === 'booster', name = this.name;
     const up = upAt(s.pos);
     // take in the ship as well while it is on top, and close in on the booster as they part
     const tall = s.stacked ? 1 : 0; this.tall = this.fresh ? tall : this.tall + (tall - this.tall) * (1 - Math.exp(-hand * 0.8));
-    const mid = s.pointAt(lerp(s.spec.length * (booster ? 0.5 : 0.46), STACK.length * 0.5, this.tall), new Vector3());
+    const mid = s.pointAt(lerp(s.spec.length * (booster ? 0.5 : 0.46), STACK.length * 0.5, booster ? this.tall : 0), new Vector3()).add(this.lag);
     let fov = 46;
     let camUp = up.clone();
     const [az0, el0] = this.auto(s);
@@ -125,7 +133,7 @@ export class Cameras {
     }
 
     if (name === 'Chase' || s.outcome === 'crashed') {
-      const az = this.vAz, d = (booster ? lerp(138, 320, this.tall) : 112) * this.vZoom;
+      const az = this.vAz, d = lerp(booster ? 138 : 112, 320, this.tall) * this.vZoom;
       // near the ground, stop at its surface instead of sinking in
       this.floor = s.alt < 5000 ? Math.max(LOW, Math.asin(clamp((3 - mid.y) / d, -1, 1))) : LOW;
       const el = Math.max(this.vEl, this.floor);

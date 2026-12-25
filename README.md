@@ -38,6 +38,7 @@ There are three graphics levels. High Quality adds a clear winter landscape with
 | , . | Time warp |
 | F2 | Performance readout |
 | V, C, drag, scroll | Camera (chase, onboard, ship or flap, tower, ground, drone), recentre, orbit, zoom |
+| M | Map of the orbit, once flying the ship |
 | Esc, Backspace, H | Pause, restart, hide the display |
 
 Dragging the chase camera makes it a free camera: it holds its heading and elevation against the horizon until C hands it back.
@@ -47,7 +48,7 @@ In bellyflop mode, W and S change angle of attack, A and D bank or turn, Q and E
 ## How it works
 
 - `src/sim` is the flight model, with no rendering code: a six-degree-of-freedom rigid body over a round, rotating Earth, the 1976 standard atmosphere, Mach-dependent drag, individual engines, wind, SAS, and contact with the tower arms. `autopilot.ts` flies through the same inputs a player has, and `guide.ts` works out the path and burn counter for HUD Assist.
-- `src/sim/orbit.ts` and `flight.ts` are groundwork for flying to orbit: exact coasting of any length, and several vehicles on one clock sharing one tower. The game does not use them yet.
+- `src/sim/insertion.ts` steers the ship from staging to a 200 km orbit; `orbit.ts` coasts along any orbit exactly, for time warp; `flight.ts` runs both stages on one clock, so the booster lands while the ship climbs.
 - `src/sim/ascent.ts` is the launch: the loaded stack's weight and balance, the climb it should follow, and the loads it can take.
 - `src/render` traces the sky, sea, land and clouds in shaders and draws the vehicles, tower and exhaust on top.
 - `tools/build_terrain.py` rebuilds the terrain textures from public satellite data.
@@ -56,4 +57,4 @@ Lengths, engine counts and thrust follow published Starship V3 figures. Dry mass
 
 ## Credits
 
-Terrain contains modified Copernicus Sentinel data (2021, 2026) and ESA WorldCover 2021 (CC BY 4.0). Type is Barlow (OFL). Built with three.js. Unofficial fan project, not affiliated with SpaceX.
+Terrain contains modified Copernicus Sentinel data (2021, 2026) and ESA WorldCover 2021 (CC BY 4.0). Map coastlines are from Natural Earth (public domain). Type is Barlow (OFL). Built with three.js. Unofficial fan project, not affiliated with SpaceX.

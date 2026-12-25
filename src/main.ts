@@ -3,6 +3,9 @@ import { Pipeline, type Quality } from './render/pipeline.ts';
 import { View, type TimeOfDay } from './render/view.ts';
 import { DT, Sim, type SimEvent } from './sim/sim.ts';
 import { Autopilot } from './sim/autopilot.ts';
+import { Flight } from './sim/flight.ts';
+import { TARGET } from './sim/insertion.ts';
+import { scoreOrbit, type CatchReport } from './sim/score.ts';
 import type { FuelMargin, VehicleKind } from './sim/specs.ts';
 import type { WindLevel } from './sim/world.ts';
 import { Cameras } from './cameras.ts';
@@ -13,8 +16,10 @@ import { Sound } from './audio.ts';
 const $ = <T extends HTMLElement = HTMLElement>(id: string) => document.getElementById(id) as T;
 type State = 'menu' | 'fly' | 'pause' | 'result';
 /** What the menu offers: the whole flight from the pad, or either landing on its own. */
-type Mission = 'launch' | VehicleKind;
-const craft = (m: Mission): VehicleKind => (m === 'launch' ? 'booster' : m);
+type Mission = 'orbit' | 'launch' | VehicleKind;
+const fromPad = (m: Mission) => m === 'orbit' || m === 'launch', craft = (m: Mission): VehicleKind => (fromPad(m) ? 'booster' : (m as VehicleKind));
+/** Time warp steps. The last ones jump along the orbit instead of flying every moment of it. */
+const WARPS = [1, 2, 4, 8, 50, 250, 1000];
 interface Setup { scenario: Mission; tod: TimeOfDay; wind: WindLevel; fuel: FuelMargin; quality: Quality; guidance: boolean; assist: boolean }
 
 const store = {
@@ -31,7 +36,7 @@ function savedSetup(): Partial<Setup> {
 const CONTROLS: [string, string[]][] = [
   ['Pitch and yaw', ['W', 'A', 'S', 'D']], ['Roll', ['Q', 'E']], ['Throttle up, down', ['Shift', 'Ctrl']], ['Full throttle, cut engines', ['Z', 'X']],
   ['Engine groups', ['1', '2', '3']], ['Hot staging', ['Space']], ['SAS modes', ['4', '…', '8']], ['SAS, RCS on or off', ['T', 'R']],
-  ['Autopilot on or off', ['`']], ['HUD Assist on or off', ['B']], ['Time warp', [',', '.']], ['Change camera, recentre', ['V', 'C']], ['Orbit and zoom', ['Drag', 'Scroll']], ['Pause, restart', ['Esc', 'Backspace']], ['Hide display', ['H']], ['Performance readout', ['F2']],
+  ['Autopilot on or off', ['`']], ['HUD Assist on or off', ['B']], ['Time warp', [',', '.']], ['Change camera, recentre', ['V', 'C']], ['Orbit and zoom', ['Drag', 'Scroll']], ['Pause, restart', ['Esc', 'Backspace']], ['Hide display, map', ['H', 'M']], ['Performance readout', ['F2']],
 ];
 
 function controlsInto(el: HTMLElement) {
@@ -65,6 +70,9 @@ class Game {
   private last = 0;
   private menuT = 0;
   private shown = false;
+  /** Both stages at once, after staging on the way to orbit. */
+  private flight: Flight | null = null;
+  private upFor = 0;
   private seed = (Date.now() % 100000) + 1;
   private ema = 16; private slowFor = 0; private fastFor = 0; private raiseAfter = 10;
 
@@ -104,9 +112,10 @@ class Game {
     $('demo').addEventListener('click', () => this.begin(true));
     $('resume').addEventListener('click', () => { if (this.full) void this.setFull(true); this.action({ type: 'pause' }); });
     $('again').addEventListener('click', () => this.begin(this.demo, true));
+    $('r-stay').addEventListener('click', () => this.show('fly'));
     $('r-again').addEventListener('click', () => this.begin(this.demo));
     for (const id of ['quit', 'r-menu']) $(id).addEventListener('click', () => this.toMenu());
-    $('result').addEventListener('keydown', (e) => { if (e.key === 'Enter' && e.target === $('result')) this.begin(this.demo); });
+    $('result').addEventListener('keydown', (e) => { if (e.key === 'Enter' && e.target === $('result')) { if (this.sim.orbitAt >= 0 && !this.sim.finished) this.show('fly'); else this.begin(this.demo); } });
     $('full').addEventListener('click', () => void this.setFull(!document.fullscreenElement));
     document.addEventListener('fullscreenchange', () => {
       const on = !!document.fullscreenElement; $('full').textContent = on ? 'Exit full screen' : 'Full screen';
@@ -153,7 +162,7 @@ class Game {
   /** The scene behind the menu: a stack on the pad, or a vehicle back on the arms. */
   private waiting(): Sim {
     const m = this.setup.scenario;
-    return m === 'launch' ? new Sim({ scenario: 'booster', launch: true, wind: this.setup.wind }) : Sim.parked(m, this.setup.wind);
+    return fromPad(m) ? new Sim({ scenario: 'booster', launch: true, wind: this.setup.wind }) : Sim.parked(craft(m), this.setup.wind);
   }
 
   toMenu() {
@@ -171,8 +180,8 @@ class Game {
   begin(demo: boolean, same = false) {
     this.sound.start();
     if (!same) this.seed++;
-    this.sim = new Sim({ scenario: craft(this.setup.scenario), launch: this.setup.scenario === 'launch', wind: this.setup.wind, fuel: this.setup.fuel, seed: this.seed });
-    this.demo = this.assisted = demo;
+    this.sim = new Sim({ scenario: craft(this.setup.scenario), launch: fromPad(this.setup.scenario), wind: this.setup.wind, fuel: this.setup.fuel, seed: this.seed });
+    this.demo = this.assisted = demo; this.flight = null; this.hud.map = false; this.upFor = 0;
     this.ap = demo ? new Autopilot(this.sim) : null;
     this.view.setTime(this.setup.tod); this.view.reset(this.sim);
     this.cams.reset(); this.pipe.cutHistory();
@@ -205,11 +214,13 @@ class Game {
       case 'restart': this.begin(this.demo, true); break;
       case 'camera': this.cams.next(this.sim); this.pipe.cutHistory(); this.hud.callout(`${this.cams.name} camera`); break;
       case 'recentre': this.cams.recentre(); break;
+      case 'map': if (this.sim.ascending) this.hud.map = !this.hud.map; else this.hud.callout('The map opens once you are flying the ship to orbit'); break;
       case 'hud': this.hud.visible = !this.hud.visible; this.hud.update(this.sim, 0, 0, this.pipe.camera, this.cams.pos, 1, null); break;
       case 'warp': {
-        const l = [1, 2, 4, 8], i = l.indexOf(this.warp) + a.d;
+        const i = WARPS.indexOf(this.warp) + a.d, top = this.flight && this.flight.coastLimit() > 0 ? WARPS.length - 1 : 3;
         if (a.d > 0 && !this.canWarp()) { this.hud.callout('Time warp needs engines off, away from the ground'); break; }
-        this.warp = l[Math.max(0, Math.min(3, i))];
+        if (a.d > 0 && i > top && this.sim.orbitAt >= 0) this.hud.callout('Faster once Super Heavy is home');
+        this.warp = WARPS[Math.max(0, Math.min(top, i))];
       }
     }
   }
@@ -219,29 +230,41 @@ class Game {
     return s.separated && !s.finished && s.lit === 0 && s.alt > 2500 && (!p || p.burnIn > 9 || s.vs > 0);
   }
 
+  /** The ship is away: fly it on, and leave the booster to find its own way home. */
+  private goUp() {
+    const b = this.sim, s = b.shipAway(), f = new Flight();
+    f.add('Super Heavy', b, new Autopilot(b)); f.add('Starship', s); f.active = 1; this.flight = f; this.sim = s;
+    this.ap = this.ap ? new Autopilot(s) : null; this.input.release(); this.view.follow(s); this.hud.build(s);
+    this.hud.callout('Stage separation. You have the ship');
+  }
+
   // --- loop ---------------------------------------------------------------------------------------
 
   private events() {
     for (const e of this.sim.events.splice(0) as SimEvent[]) {
       this.view.event(e, this.sim); this.sound.event(e);
       if (e.type === 'callout') this.hud.callout(e.text);
+      if (e.type === 'separation' && this.setup.scenario === 'orbit') { this.goUp(); break; }
     }
+    // word from the booster, which is out of sight
+    const b = this.flight?.craft[0].sim; if (b) for (const e of b.events.splice(0)) if (e.type === 'caught') this.hud.callout('Super Heavy caught at the tower'); else if (e.type === 'crash' || e.type === 'splash') this.hud.callout('Super Heavy lost');
   }
 
   frame(now: number) {
     const real = Math.min((now - this.last) / 1000 || 0, 0.25);
     this.last = now;
     const dt = Math.min(real, 0.05); // a slow machine gets slow motion, not a lurch
-    const s = this.sim, flying = this.state === 'fly' || this.state === 'result';
+    let s = this.sim; const flying = this.state === 'fly' || this.state === 'result';
     if (this.state === 'menu') { this.menuT += dt; this.advance(dt); this.sim.events.length = 0; }
     if (flying) {
       if (this.warp > 1 && !this.canWarp()) this.warp = 1;
       if (this.ap) this.ap.update(); else { s.input.viewAz = this.cams.viewAz; this.input.update(dt, s); }
       this.advance(dt * this.warp);
-      this.events();
+      this.events(); s = this.sim;
+      if (s.orbitAt >= 0 && !this.shown && (this.upFor += dt) > 7) { this.shown = true; this.warp = 1; this.results(); }
       if (s.finished && !this.shown && s.t - s.endT > (s.outcome === 'caught' ? 3.2 : 4)) { this.shown = true; this.results(); }
     }
-    const simDt = this.state === 'pause' ? 0 : dt * (flying ? this.warp : 1);
+    const simDt = this.state === 'pause' ? 0 : dt * (flying ? Math.min(this.warp, 8) : 1);
     this.cams.update(s, this.pipe.camera, this.state === 'pause' ? 0.0001 : dt, this.state === 'menu' ? this.menuT : -1, dt);
     this.view.hullCam = this.cams.hull;
     this.view.update(s, simDt, this.cams.pos, this.cams.fwd);
@@ -255,8 +278,9 @@ class Game {
   }
 
   private advance(t: number) {
-    const n = Math.ceil(t / DT), h = t / Math.max(n, 1);
-    for (let i = 0; i < n; i++) { if (this.ap && i > 0) this.ap.update(); this.sim.step(h); }
+    if (this.warp > 8 && this.flight) { if (this.flight.coast(t) < t) { this.warp = 1; this.hud.callout('Back to real time'); } return; }
+    const n = Math.ceil(t / DT), h = t / Math.max(n, 1), f = this.flight;
+    for (let i = 0; i < n; i++) { if (this.ap && i > 0) this.ap.update(); if (f) f.step(h); else this.sim.step(h); }
   }
 
   private perf = { t: 0, n: 0, gpu: 0, g: 0 };
@@ -283,15 +307,17 @@ class Game {
   }
 
   private results() {
-    const s = this.sim, r = s.report, box = $('r-score');
+    const s = this.sim, up = s.orbitAt >= 0, box = $('r-score'); let r: CatchReport | null = s.report;
+    if (up) { const o = s.orbit(), b = s.mate; r = scoreOrbit({ peri: o.peri, apo: o.apo, target: TARGET.alt, propLeft: s.prop, wind: s.wind.level, fuel: s.fuel, booster: !b ? 'lost' : b.finished ? b.outcome : null }); }
+    $('r-stay').hidden = !up; $('r-again').classList.toggle('main', !up);
     const booster = s.spec.kind === 'booster';
     box.replaceChildren();
     if (r) {
-      $('r-title').textContent = booster ? 'Booster caught' : 'Starship caught';
+      $('r-title').textContent = up ? 'Starship is in orbit' : booster ? 'Booster caught' : 'Starship caught';
       const best = store.get<Record<string, number>>('best', {}), old = best[this.setup.scenario] ?? 0;
       const fresh = !this.assisted && r.total > old;
       if (fresh) { best[this.setup.scenario] = r.total; store.set('best', best); }
-      $('r-text').textContent = this.assisted ? (this.demo ? 'Flown by the autopilot.' : 'The autopilot flew part of this, so it does not count towards your best.') : fresh && old ? `New best, up from ${old}.` : old && !fresh ? `Your best is ${old}.` : 'First catch on the board.';
+      $('r-text').textContent = this.assisted ? (this.demo ? 'Flown by the autopilot.' : 'The autopilot flew part of this, so it does not count towards your best.') : fresh && old ? `New best, up from ${old}.` : old && !fresh ? `Your best is ${old}.` : up ? 'First orbit on the board.' : 'First catch on the board.';
       if (this.aided && !this.demo) $('r-text').textContent += ' HUD Assist was on.';
       const t = document.createElement('div'); t.className = 'total'; t.textContent = String(r.total);
       const g = document.createElement('small'); g.textContent = `of 1000, grade ${r.grade}`; t.append(g); box.append(t);

@@ -3,7 +3,8 @@ import {
   altitude, atmosphere, clamp, DEG, EARTH_SPIN, fieldAccel, groundXZ, LOCAL_ALT, mulberry32, ORBIT_ALT, R_EARTH, SHORELINE_X, smoothstep, upAt, Wind,
   type Air, type WindLevel,
 } from './world.ts';
-import { BOOSTER, boosterCdA, finEff, FUEL, powerOf, SHIP, shipCdA, type FuelMargin, type VehicleKind, type VehicleSpec } from './specs.ts';
+import { ascentCom, insertion, TARGET } from './insertion.ts';
+import { BOOSTER, boosterCdA, finEff, FUEL, powerOf, SHIP, SHIP_ASCENT, shipCdA, VAC_FLOW, VAC_THRUST, type FuelMargin, type VehicleKind, type VehicleSpec } from './specs.ts';
 import { climbDir, SHIP_LOADED, STACK, stackBalance, stackCdA } from './ascent.ts';
 import { PAD1, Tower, TOWER } from './tower.ts';
 import { predict, type Prediction } from './predict.ts';
@@ -14,7 +15,7 @@ export type SasMode = 'hold' | 'node' | 'pro' | 'retro' | 'up' | 'belly';
 export type Outcome = 'flying' | 'caught' | 'crashed' | 'splashdown';
 export type SimEvent =
   | { type: 'callout'; text: string }
-  | { type: 'separation' } | { type: 'liftoff' } | { type: 'ignition'; n: number } | { type: 'shutdown' }
+  | { type: 'orbit' } | { type: 'separation' } | { type: 'liftoff' } | { type: 'ignition'; n: number } | { type: 'shutdown' }
   | { type: 'arms'; closing: boolean } | { type: 'contact'; v: number }
   | { type: 'caught' } | { type: 'crash'; reason: string; water: boolean; pos: Vector3; vel: Vector3 }
   | { type: 'splash'; pos: Vector3 };
@@ -30,7 +31,7 @@ export interface Inputs {
 export interface EngineState { level: number; on: boolean; delay: number }
 
 /** A vehicle already in flight, on its own: where it is in the tower frame, and what is left in the tanks. */
-export interface Start { met: number; pos: Vector3; vel: Vector3; q: Quaternion; w?: Vector3; prop: number; propStart?: number }
+export interface Start { /** A loaded ship on its way up, rather than one coming home. */ ascent?: boolean; met: number; pos: Vector3; vel: Vector3; q: Quaternion; w?: Vector3; prop: number; propStart?: number }
 export interface SimOptions {
   scenario: VehicleKind; wind?: WindLevel; seed?: number; fuel?: FuelMargin;
   /** Begin on the pad, stacked under a ship. The scenario is then the booster's. */
@@ -90,6 +91,12 @@ export class Sim {
   separated = true;
   /** Flying as one with the ship, under the player's control. */
   stacked = false;
+  /** A loaded ship, flying to orbit. */
+  readonly ascending: boolean;
+  /** Mission time at which it settled into a lasting orbit, or -1. */
+  orbitAt = -1;
+  /** Another vehicle nearby to draw. */
+  mate: Sim | null = null;
   /** Clamped to the launch mount. */
   held = false;
   private hotAt = -1;
@@ -133,13 +140,15 @@ export class Sim {
     this.fuel = opts.fuel ?? 'extra';
     this.rng = mulberry32(opts.seed ?? 1);
     this.wind = new Wind(opts.wind ?? 'breezy', this.rng);
-    this.spec = opts.scenario === 'booster' ? BOOSTER : SHIP;
+    this.spec = opts.scenario === 'booster' ? BOOSTER : opts.from?.ascent ? SHIP_ASCENT : SHIP;
+    this.ascending = this.spec === SHIP_ASCENT;
     this.engines = this.spec.engines.map(() => ({ level: 0, on: false, delay: 0 }));
     const j = () => this.rng() * 2 - 1;
     if (opts.from) {
       const f = opts.from;
       this.met = f.met; this.prop = f.prop; this.pos.copy(f.pos); this.vel.copy(f.vel); this.q.copy(f.q); if (f.w) this.w.copy(f.w);
       this.target.copy(this.q); this.latched = true;
+      if (f.ascent) { this.group = 3; this.mode = 'node'; this.input.throttle = 1; }
     } else if (opts.launch) {
       this.met = -STACK.count; this.prop = STACK.boosterProp; this.separated = false; this.stacked = this.held = true;
       this.balance = stackBalance(this.prop);
@@ -214,7 +223,7 @@ export class Sim {
 
   get mass() { return this.stacked ? this.balance.m : this.spec.dryMass + this.prop; }
   /** Height of the centre of mass above the engine plane. */
-  get com() { return this.stacked ? this.balance.h : (this.spec.dryMass * this.spec.dryCom + this.prop * this.spec.propCom) / this.mass; }
+  get com() { return this.stacked ? this.balance.h : this.ascending ? ascentCom(this.prop) : (this.spec.dryMass * this.spec.dryCom + this.prop * this.spec.propCom) / this.mass; }
   /** From the engine plane to the tip of whatever is flying. */
   get length() { return this.stacked ? STACK.length : this.spec.length; }
   /** Seconds since hot staging began, negative before it. */
@@ -252,7 +261,7 @@ export class Sim {
 
   setMode(m: SasMode) {
     if (m === 'belly' && this.spec.kind !== 'ship') return;
-    if (m === 'node' && this.spec.kind !== 'booster') return;
+    if (m === 'node' && this.spec.kind !== 'booster' && !this.ascending) return;
     this.sas = true;
     this.mode = m;
     this.latched = false;
@@ -342,6 +351,7 @@ export class Sim {
     const n = new Vector3();
     if (this.mode === 'up') n.copy(this.up);
     else if (this.mode === 'node' && this.stacked) climbDir(this.pos, this.vel, this.va, this.alt, this.dynP, n);
+    else if (this.mode === 'node' && this.ascending) insertion(this, n);
     else if (this.mode === 'node' && this.node.lengthSq() > 1) n.copy(this.node).normalize();
     else if (this.mode === 'pro') this.travel(n);
     else this.travel(n).negate();
@@ -398,6 +408,7 @@ export class Sim {
       const p = this.spec.dryMass * 440 + this.prop * 210;
       return out.set(p, m * 17, p);
     }
+    if (this.ascending) { const x = this.spec.dryMass * 225 + this.prop * 95; return out.set(x, m * 14, x); }
     return out.set(m * 215, m * 15, m * 222);
   }
 
@@ -483,15 +494,16 @@ export class Sim {
     const s = this.spec;
     const power = powerOf(this.input.throttle, s.minThrottle);
     if (this.prop <= 0 && this.ignited) { this.prop = 0; this.cut(); this.say('Propellant depleted'); }
-    let sum = 0;
+    let sum = 0, vac = 0, i = 0;
     for (const e of this.engines) {
       let goal = 0;
       if (e.on) { if (e.delay > 0) e.delay -= dt; else goal = power; }
       const tau = goal > e.level ? (e.level < 0.3 ? 0.42 : 0.22) : e.on ? 0.22 : 0.13;
       e.level += (goal - e.level) * (1 - Math.exp(-dt / tau));
       if (goal === 0 && e.level < 0.01) e.level = 0;
-      sum += e.level;
+      if (s.engines[i++].vac) vac += e.level; else sum += e.level;
     }
+    if (vac > 0) { this.prop = Math.max(0, this.prop - (sum + vac * VAC_FLOW) * s.mdot * dt); return sum * this.engineThrust() + vac * s.thrustVac * VAC_THRUST; }
     this.prop = Math.max(0, this.prop - sum * s.mdot * dt);
     return sum * this.engineThrust();
   }
@@ -500,6 +512,11 @@ export class Sim {
     this.t += dt; this.met += dt;
     if (this.outcome === 'crashed' || this.outcome === 'splashdown') { this.stepOther(dt); this.updateTower(dt); return; }
     this.refresh();
+    if (this.outcome === 'caught') {
+      // held fast: the arms lock on, so no wind can work it loose
+      this.vel.set(0, 0, 0); this.w.set(0, 0, 0); this.thrust = this.stepEngines(dt); this.gLoad = 1; this.gimbal.set(0, 0, 0); this.surf.set(0, 0, 0); this.jets.set(0, 0, 0);
+      this.stepOther(dt); this.updateTower(dt); return;
+    }
     if (this.stacked) { this.balance = stackBalance(this.prop); if (this.held) { this.stepPad(dt); return; } }
     else if (!this.separated) { this.stepStack(dt); return; }
 
@@ -635,6 +652,13 @@ export class Sim {
   }
 
   // --- orbit -----------------------------------------------------------------------------------
+
+  /** The ship that has just left the booster, ready to be flown on. */
+  shipAway(): Sim {
+    const o = this.other, prop = Math.max(0, o.mass - SHIP_ASCENT.dryMass), pos = o.pos.clone().add(v1.set(0, ascentCom(prop), 0).applyQuaternion(o.q));
+    const s = new Sim({ scenario: 'ship', wind: this.wind.level, seed: this.opts.seed, fuel: this.fuel, from: { ascent: true, met: this.met, pos, vel: o.vel, q: o.q, prop, propStart: STACK.shipProp } });
+    s.ignited = true; s.engines.forEach((e) => { e.on = true; e.level = 0.95; }); s.mate = this; return s;
+  }
 
   /** The path it would follow with the engines off, seen from space. */
   orbit(): Orbit { return orbit(toInertial(this.pos, this.vel, this.met)); }
@@ -798,6 +822,11 @@ export class Sim {
     if (this.t < this.predAt) return;
     this.predAt = this.t + (this.alt < 3000 ? 0.1 : 0.2);
     if (this.held) { this.pred = null; this.node.set(0, 1, 0); return; }
+    if (this.ascending) {
+      this.pred = null; insertion(this, this.node).dir.multiplyScalar(100);
+      if (this.orbitAt < 0 && !this.ignited && this.lit === 0 && this.alt > 100e3 && this.orbit().peri > TARGET.floor) { this.orbitAt = this.met; this.events.push({ type: 'orbit' }); this.say('Starship is in orbit'); }
+      return;
+    }
     if (this.orbiting) { this.pred = null; this.node.set(0, 0, 0); return; }
     const pr = this.pred = predict(this);
     if (this.stacked) climbDir(this.pos, this.vel, this.va, this.alt, this.dynP, this.node).multiplyScalar(100);
@@ -889,6 +918,7 @@ export class Sim {
 
   private callouts() {
     if (this.finished) return;
+    if (this.ascending) { if (this.alt > 100e3) this.once('space', () => this.say('Past 100 km. In space')); if (this.speed > 5000) this.once('fast', () => this.say('5 kilometres a second')); return; }
     const b = this.spec.kind === 'booster';
     if (this.stacked) {
       if (this.pointAt(0, v1).y > TOWER.height) this.once('clear', () => this.say('Tower clear'));
