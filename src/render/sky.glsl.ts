@@ -87,7 +87,12 @@ float cloudCover(vec2 xz) {
   float m = a * 0.44 + b * 0.27 + c * 0.55 + (d1 - 0.5) * 0.10;
   // looked down on, a deck is really thousands of small cells; from below that detail belongs to the 3D noise instead
   float over = smoothstep(5000.0, 16000.0, uAlt);
-  if (over > 0.0) { float d3 = textureLod(tNoise, p / 610.0 + 0.23, 0.0).g; m += over * ((d1 - 0.5) * 0.20 + (d2 - 0.5) * 0.30 + (d3 - 0.5) * 0.20 - 0.085); }
+  if (over > 0.0) {
+    // two turned copies at unrelated sizes, or the small tiles would show as a lattice
+    vec2 r1 = mat2(0.809, 0.588, -0.588, 0.809) * p, r2 = mat2(0.309, -0.951, 0.951, 0.309) * p;
+    float e2 = textureLod(tNoise, r1 / 7300.0, 0.0).b + textureLod(tNoise, r2 / 11900.0 + 0.4, 0.0).b, e3 = textureLod(tNoise, r1 / 2900.0 + 0.6, 0.0).b + textureLod(tNoise, r2 / 4700.0 + 0.2, 0.0).b;
+    m += over * ((d1 - 0.5) * 0.18 - (d2 - 0.5) * 0.085 + (e2 - 1.0) * 0.24 + (e3 - 1.0) * 0.20 - 0.075);
+  }
   return smoothstep(1.03 - uCover, mix(1.33, 1.25, over) - uCover, m);
 #else
   float n = a * 0.44 + b * 0.27 + c * 0.55;
@@ -249,8 +254,13 @@ vec3 shadeGround(vec3 rd, float t, vec2 g, vec2 gx, vec2 gy, bool rough) {
     vec3 grass = mix(vec3(0.096, 0.088, 0.049), vec3(0.225, 0.178, 0.112), smoothstep(0.35, 0.75, n1 * 0.6 + n2 * 0.4));
     xa = mix(xa, mix(xa * vec3(1.12, 0.98, 0.9), grass, 0.42), veg * fine);
     // dried crust against darker damp mud, with firm edges
-    float crust = smoothstep(0.46, 0.54, n1 * 0.55 + n2 * 0.2 + noiseMix(g + 21.0, gx, gy, 173.0).r * 0.25 + (aux.r - 0.5) * -0.25);
-    xa *= mix(1.0, mix(0.72, 1.18, crust), (1.0 - veg) * (1.0 - film) * smoothstep(20.0, 4.0, px) * (1.0 - sea));
+#ifdef ULTRA
+    const vec4 CR = vec4(0.38, 0.62, 0.84, 1.08); // softer than the lighter tiers, where it can read as a printed pattern
+#else
+    const vec4 CR = vec4(0.46, 0.54, 0.72, 1.18);
+#endif
+    float crust = smoothstep(CR.x, CR.y, n1 * 0.55 + n2 * 0.2 + noiseMix(g + 21.0, gx, gy, 173.0).r * 0.25 + (aux.r - 0.5) * -0.25);
+    xa *= mix(1.0, mix(CR.z, CR.w, crust), (1.0 - veg) * (1.0 - film) * smoothstep(20.0, 4.0, px) * (1.0 - sea));
     xa = min(xa, vec3(0.44, 0.40, 0.34));
     xa *= mix(1.0, 0.58, bed * (1.0 - film));
     alb = mix(alb, xa, w0);
@@ -351,13 +361,16 @@ vec3 shadeGround(vec3 rd, float t, vec2 g, vec2 gx, vec2 gy, bool rough) {
 export const SKY_MAIN = /* glsl */ `
 #ifdef ULTRA
 // Stars by brightness class, each a small round disc, over the band of the galaxy with its dust lane.
+float starPx = 0.0009; // angle one pixel covers, set by the caller
 vec3 starLayer(vec3 d, float n, float keep, float gain) {
   vec3 p = d * n, c = floor(p); float h = hash31(c + n);
   if (h < keep) return vec3(0.0);
   vec3 o = (vec3(hash31(c + 1.7), hash31(c + 2.9), hash31(c + 4.1)) - 0.5) * 0.7, q = normalize(c + 0.5 + o);
   float mag = pow((h - keep) / (1.0 - keep), 3.2), a = length(d - q) * n, t = hash31(c + 9.3);
   vec3 col = t < 0.5 ? mix(vec3(1.0, 0.66, 0.42), vec3(1.0, 0.93, 0.85), t * 2.0) : mix(vec3(1.0, 0.97, 0.95), vec3(0.62, 0.75, 1.0), t * 2.0 - 1.0);
-  return col * smoothstep(0.17, 0.02, a) * (0.10 + mag * 2.4) * gain;
+  // never smaller than a pixel, or they would twinkle in and out as the view turns
+  float rad = max(0.10, starPx * n * 1.15);
+  return col * smoothstep(rad, rad * 0.25, a) * (0.10 + mag * 2.4) * gain * max(0.10 / rad, 0.35);
 }
 vec3 stars(vec3 d) {
   const vec3 G = vec3(0.4838, 0.7446, -0.4600); // pole of the galaxy
@@ -368,7 +381,7 @@ vec3 stars(vec3 d) {
   float dust = smoothstep(0.42, 0.72, n3 * 0.7 + n2 * 0.4) * exp(-pow((lat - 0.015) / 0.055, 2.0));
   vec3 way = mix(vec3(0.62, 0.72, 1.0), vec3(1.0, 0.82, 0.62), core) * band * (0.35 + 1.1 * n1 * n2 * 2.0) * (1.0 - 0.85 * dust) * 0.0011;
   float crowd = 1.0 + band * 1.6;
-  return (starLayer(d, 210.0, 0.9945, 0.050) + starLayer(d, 430.0, 1.0 - 0.012 * crowd, 0.013)) + way;
+  return ((starLayer(d, 150.0, 0.9972, 0.34) + starLayer(d, 260.0, 1.0 - 0.0075 * crowd, 0.060)) + way * 6.0) * max(uNight, 0.3 * smoothstep(30000.0, 70000.0, uAlt));
 }
 #else
 vec3 stars(vec3 d) {

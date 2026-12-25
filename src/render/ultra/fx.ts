@@ -76,10 +76,10 @@ void thin(vec2 q, float s, vec3 rd, float w, inout vec3 em, inout float ab) {
   em += uSunL * tail * (hgp(mu, 0.62) * 0.75 + 0.05) * 0.038;
   ab += dens * 0.030 + tail * 0.00045;
   // individual jets while they are still distinct
-  if (s < 46.0) for (int k = 0; k < 3; k++) {
+  if (s < 120.0) for (int k = 0; k < 3; k++) {
     if (uRing[k].y < 1.0) continue;
     float lv, d = engine(k, q, lv); if (lv < 0.03) continue;
-    float rj = 0.55 + s * mix(0.05, 0.40, uVac), g = exp(-d * d / (rj * rj) * 2.3) * pow(0.55 / rj, 1.35) * lv * w;
+    float rj = 0.55 + s * mix(0.05, 0.40, uVac), g = exp(-d * d / (rj * rj) * 2.3) * pow(0.55 / rj, 1.35) * lv * w * smoothstep(120.0, 12.0, s);
     float cl = fract(s / (4.4 * uExpand) + 0.05), kn = exp(-pow((cl - 0.5) * 7.0, 2.0)) * (1.0 - smoothstep(0.25, 0.8, uVac)) * exp(-s / 40.0);
     em += (mix(vec3(0.90, 0.78, 1.0), vec3(0.62, 0.70, 1.0), smoothstep(2.0, 24.0, s)) * 15.0 + vec3(1.0, 0.92, 0.95) * kn * 26.0) * g; ab += g * 0.05;
     // the seam where two neighbours meet

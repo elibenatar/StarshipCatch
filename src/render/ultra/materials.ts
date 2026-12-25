@@ -31,13 +31,13 @@ float ultraShadow(sampler2DShadow m, vec2 size, float bias, vec4 sc) {
   vec4 o = vec4(0.0); const vec4 rung = vec4(0.0, 3.0, 14.0, 50.0) / 890.0;
   for (int i = 0; i < 5; i++) {
     vec2 d = vogelDiskSample(i, 5, phi) * uvm * 0.55 * uShSoft;
-    o += vec4(texture(m, vec3(p.xy + d * 0.35, p.z)), texture(m, vec3(p.xy + d, p.z - rung.y)), texture(m, vec3(p.xy + d, p.z - rung.z)), texture(m, vec3(p.xy + d, p.z - rung.w)));
+    o += vec4(textureLod(m, vec3(p.xy + d * 0.35, p.z), 0.0), textureLod(m, vec3(p.xy + d, p.z - rung.y), 0.0), textureLod(m, vec3(p.xy + d, p.z - rung.z), 0.0), textureLod(m, vec3(p.xy + d, p.z - rung.w), 0.0));
   }
   o = 1.0 - o / 5.0;
   if (o.x + o.y + o.z + o.w <= 0.0) return 1.0;
   float gap = (o.y * 5.0 + o.z * 24.0 + o.w * 60.0) / max(max(o.x, o.y), max(o.z, max(o.w, 0.2))) + 0.6;
   float r = max(gap * 0.0047 * uShSoft, 0.7 * uShSpan / size.x) * uvm, s = 0.0;
-  for (int i = 0; i < 14; i++) s += texture(m, vec3(p.xy + vogelDiskSample(i, 14, phi) * r, p.z - r * 0.02));
+  for (int i = 0; i < 14; i++) s += textureLod(m, vec3(p.xy + vogelDiskSample(i, 14, phi) * r, p.z - r * 0.02), 0.0);
   return s / 14.0;
 }
 #endif

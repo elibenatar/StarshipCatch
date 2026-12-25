@@ -84,6 +84,19 @@ void main() {
   oCol = vec4(s / max(w, 1e-4), c.g, 0.0, 1.0);
 }`;
 
+/** The lit meshes with their occlusion worked in. Pixels without a mesh carry the ground's occlusion instead. */
+const AO_APPLY = /* glsl */ `
+precision highp float;
+in vec2 vUv; out vec4 oCol;
+uniform sampler2D tSrc, tAO; uniform vec3 uSunE;
+void main() {
+  vec4 m = textureLod(tSrc, vUv, 0.0); float ao = textureLod(tAO, vUv, 0.0).r;
+  if (m.a < 0.002) { oCol = vec4(ao, ao, ao, 0.0); return; }
+  // occlusion belongs to the ambient light: ease it off where the sun is plainly doing the work
+  float l = dot(m.rgb, vec3(0.2126, 0.7152, 0.0722)) / max(dot(uSunE, vec3(0.333)), 1e-3);
+  oCol = vec4(m.rgb * mix(1.0, ao, mix(0.92, 0.42, smoothstep(0.01, 0.12, l))), m.a);
+}`;
+
 /** Temporal anti-aliasing. Land and sky are followed in the tower's frame, the vehicles in their own. */
 const TAA = /* glsl */ `
 ${SKY_COMMON}${RAY}${DIST}
@@ -249,7 +262,9 @@ void main() {
     v += uSunTint * uSunScr.z * uExp * sp * 0.055 * exp(-r * 9.0) * (0.75 + 0.25 * sin(a * 23.0));
     for (int i = 0; i < 5; i++) {
       float k = -0.28 - float(i) * 0.33, sz = 0.018 + 0.017 * float((i * 3) % 5);
-      for (int j = 0; j < 3; j++) { vec2 g = (uv - 0.5 - (uSunScr.xy - 0.5) * (k + float(j) * 0.012)) * vec2(uAspect, 1.0); float x = length(g) / sz; v[j] += uSunScr.z * uExp * 0.010 * smoothstep(1.0, 0.86, x) * (0.35 + 0.65 * x * x); }
+      // red, green and blue come to focus at slightly different sizes
+      vec3 x = vec3(length((uv - 0.5 - (uSunScr.xy - 0.5) * k) * vec2(uAspect, 1.0)), length((uv - 0.5 - (uSunScr.xy - 0.5) * (k + 0.012)) * vec2(uAspect, 1.0)), length((uv - 0.5 - (uSunScr.xy - 0.5) * (k + 0.024)) * vec2(uAspect, 1.0))) / sz;
+      v += uSunScr.z * uExp * 0.010 * smoothstep(vec3(1.0), vec3(0.86), x) * (0.35 + 0.65 * x * x);
     }
     c += v;
   }
@@ -272,12 +287,11 @@ export class UltraPost {
   readonly movers: Mover[] = [];
   readonly shimmer = { from: new Vector3(), to: new Vector3(), r0: 1, r1: 1, k: 0 };
   readonly jitter = new Vector2();
-  readonly aoTex: { value: Texture | null } = { value: null };
   space = 0;
 
-  private readonly mats: Record<'ao' | 'aoBlur' | 'taa' | 'lum' | 'blur' | 'bright' | 'down' | 'up' | 'final', ShaderMaterial>;
+  private readonly mats: Record<'ao' | 'aoBlur' | 'aoApply' | 'taa' | 'lum' | 'blur' | 'bright' | 'down' | 'up' | 'final', ShaderMaterial>;
   private readonly quad: Mesh; private readonly scene = new Scene(); private readonly ortho = new OrthographicCamera(-1, 1, 1, -1, 0, 1);
-  private ao: WebGLRenderTarget[] = []; private hist: WebGLRenderTarget[] = []; private lum: WebGLRenderTarget[] = []; private bloom: WebGLRenderTarget[] = [];
+  private ao: WebGLRenderTarget[] = []; private shaded: WebGLRenderTarget | null = null; private hist: WebGLRenderTarget[] = []; private lum: WebGLRenderTarget[] = []; private bloom: WebGLRenderTarget[] = [];
   private w = 0; private h = 0;
   private n = 0; private since = 0;
   private readonly was: { base: Vector3; q: Quaternion }[] = [];
@@ -288,6 +302,7 @@ export class UltraPost {
     const v = () => ({ value: null }), px = () => ({ value: new Vector2() });
     this.mats = {
       ao: mk(AO, { ...u, tDepth: v(), uNF, uPx: px(), uRad: { value: 4.5 } }),
+      aoApply: mk(AO_APPLY, { tSrc: v(), tAO: v(), uSunE: { value: new Vector3() } }),
       aoBlur: mk(AO_BLUR, { tSrc: v(), uPx: px() }),
       taa: mk(TAA, { ...u, tDepth: v(), uNF, tCur: v(), tHist: v(), uPx: px(), uPrevVP: { value: new Matrix4() }, uCamDelta: { value: new Vector3() }, uAlpha: { value: 1 }, uB0: { value: [new Vector3(), new Vector3()] }, uB1: { value: [new Vector3(), new Vector3()] }, uAx: { value: [new Vector3(), new Vector3()] }, uRot: { value: [new Matrix3(), new Matrix3()] }, uLen: { value: [0, 0] } }),
       lum: mk(LUM, { tSrc: v(), uPx: px(), uExp: { value: 1 } }),
@@ -306,11 +321,11 @@ export class UltraPost {
     this.dispose(); this.w = w; this.h = h;
     const o = { type: HalfFloatType, format: RGBAFormat, minFilter: LinearFilter, magFilter: LinearFilter, depthBuffer: false } as const;
     const rt = (a: number, b: number) => new WebGLRenderTarget(Math.max(2, Math.round(a)), Math.max(2, Math.round(b)), o);
-    this.ao = [rt(w / 2, h / 2), rt(w / 2, h / 2)]; this.hist = [rt(w, h), rt(w, h)]; this.lum = [rt(w / 8, h / 8), rt(w / 8, h / 8)];
+    this.ao = [rt(w / 2, h / 2), rt(w / 2, h / 2)]; this.shaded = rt(w, h); this.hist = [rt(w, h), rt(w, h)]; this.lum = [rt(w / 8, h / 8), rt(w / 8, h / 8)];
     this.bloom = []; for (let i = 1; i < 8 && Math.min(w, h) >> i > 4; i++) this.bloom.push(rt(w / 2 ** i, h / 2 ** i));
     this.cut();
   }
-  dispose() { for (const t of [...this.ao, ...this.hist, ...this.lum, ...this.bloom]) t.dispose(); this.ao = []; this.hist = []; this.lum = []; this.bloom = []; this.w = this.h = 0; }
+  dispose() { this.shaded?.dispose(); this.shaded = null; for (const t of [...this.ao, ...this.hist, ...this.lum, ...this.bloom]) t.dispose(); this.ao = []; this.hist = []; this.lum = []; this.bloom = []; this.w = this.h = 0; }
   cut() { this.since = 0; }
 
   private pass(m: ShaderMaterial, rt: WebGLRenderTarget | null) { this.quad.material = m; this.r.setRenderTarget(rt); this.r.render(this.scene, this.ortho); }
@@ -322,11 +337,13 @@ export class UltraPost {
     return this.jitter.set(((halton(i, 2) - 0.5) * 2) / this.w, ((halton(i, 3) - 0.5) * 2) / this.h);
   }
 
-  occlusion(depth: Texture) {
+  /** Returns the mesh layer with occlusion applied. */
+  occlusion(mesh: Texture, depth: Texture, sun: Vector3): Texture {
     const u = this.mats.ao.uniforms, [a, b] = this.ao;
     u.tDepth.value = depth; u.uPx.value.set(1 / a.width, 1 / a.height); this.pass(this.mats.ao, a);
     const s = this.mats.aoBlur.uniforms; s.tSrc.value = a.texture; s.uPx.value.set(1 / a.width, 1 / a.height); this.pass(this.mats.aoBlur, b);
-    this.aoTex.value = b.texture;
+    const p = this.mats.aoApply.uniforms; p.tSrc.value = mesh; p.tAO.value = b.texture; p.uSunE.value.copy(sun); this.pass(this.mats.aoApply, this.shaded);
+    return this.shaded!.texture;
   }
 
   /** From the finished linear frame to the screen. */

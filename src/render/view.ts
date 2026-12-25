@@ -118,6 +118,7 @@ export class View {
       this.pipe.fx.add(...Object.values(this.uFx).map((x) => x.mesh));
     }
     for (const o of [this.boosterPlume, this.shipPlume, this.plasma, ...(this.uFx ? Object.values(this.uFx) : [])]) o.mesh.visible = false;
+    if (!on) this.pipe.scene.environmentIntensity = 1;
     const L = this.sunLight.shadow;
     L.normalBias = on ? 0.05 : 0.12; this.shadowBox(135);
   }
@@ -138,6 +139,8 @@ export class View {
     // a bare sun casts hard shadows; haze around it widens the light as the air thickens
     lit.uShSoft.value = 1 + 1.5 * air;
     post.space = space;
+    // earthshine and moonlit cloud: enough fill to read the shape of the shaded side
+    this.pipe.scene.environmentIntensity = night ? 2.6 : lerp(1, 1.5, space);
     post.movers.length = 0;
     if (s.outcome !== 'crashed') post.movers.push({ base: base.clone(), q: s.q, length: s.spec.length });
     if (booster && this.ship.root.visible) post.movers.push({ base: this.ship.root.position.clone(), q: s.other.q, length: SHIP.length });
@@ -174,7 +177,7 @@ export class View {
   }
 
   reset(s: Sim) {
-    apron.uBurn.value = 0.45; apron.uWet.value = apron.uHotPad.value = 0;
+    apron.uBurn.value = 0.75; apron.uWet.value = apron.uHotPad.value = 0;
     this.particles.clear(); this.steam.clear(); this.burnT = 0; this.after = 0; this.wasLit = false; this.linger = 0;
     this.acc = { dust: 0, rcs: 0, stage: 0, vent: 0, burn: 0, jet: 0, grit: 0, ember: 0 };
     surf.uScorch.value = s.spec.kind === 'booster' ? 0.55 : 0.3;
@@ -183,7 +186,7 @@ export class View {
 
   /** Build every shader before play starts. */
   prime() {
-    const all = [this.booster.root, this.ship.root, this.site.group, this.boosterPlume.mesh, this.shipPlume.mesh, this.plasma.mesh, this.particles.mesh];
+    const all = [this.booster.root, this.ship.root, this.site.group, this.boosterPlume.mesh, this.shipPlume.mesh, this.plasma.mesh, this.particles.mesh, ...(this.ultra && this.uFx ? Object.values(this.uFx).map((x) => x.mesh) : [])];
     const was = all.map((o) => o.visible);
     all.forEach((o) => { o.visible = true; });
     this.pipe.renderer.compile(this.pipe.scene, this.pipe.camera);

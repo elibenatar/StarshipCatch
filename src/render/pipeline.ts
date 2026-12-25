@@ -234,10 +234,6 @@ out vec4 oCol;
 uniform sampler2D tMesh, tDepth, tCloud, tCloudD;
 uniform vec2 uNF;
 uniform int uSteps;
-#ifdef ULTRA
-uniform sampler2D tAO;
-float aoAt(vec2 uv) { return textureLod(tAO, uv, 0.0).r; }
-#endif
 void main() {
   vec3 rd = viewRay(vUv);
   float muUp = dot(rd, uUp);
@@ -246,6 +242,7 @@ void main() {
   vec4 cloud = textureLod(tCloud, vUv, 0.0); float tc = textureLod(tCloudD, vUv, 0.0).r * 1000.0;
   float tg = groundHit(muUp);
 #ifdef ULTRA
+  starPx = 2.0 * uTan.y / float(textureSize(tMesh, 0).y);
   if (tg > 0.0 && uAlt < -muUp * 4000.0) tg = uAlt / -muUp; // flat is more exact than round this close
 #endif
   vec2 g = surfaceXZ(uCam + rd * max(tg, 0.0));
@@ -268,7 +265,8 @@ void main() {
     }
 #endif
 #ifdef ULTRA
-    if (tg > 0.0 && tg < 2500.0) bg *= mix(1.0, aoAt(vUv), 0.75 * (1.0 - mesh.a));
+    // occlusion of the bare ground arrives in the mesh texture's empty pixels: this shader already uses all 16 texture units
+    if (tg > 0.0 && tg < 2500.0 && mesh.a < 0.002) bg *= mix(1.0, mesh.r, 0.75);
 #endif
     col = L + T * bg;
   }
@@ -284,10 +282,6 @@ void main() {
       float cd = 0.0; for (int i = 0; i < 3; i++) { float tt = tm * (float(i) + 0.5) / 3.0; cd += cloudDensity(uCam + rd * tt, heightAt(muUp, tt), 0.0) / 3.0; }
       float ft = exp(-cd * tm * 0.55); vec3 fc = cloud.a > 0.05 ? cloud.rgb / cloud.a : uSunE * 0.06; T *= ft; L = L * ft + fc * (1.0 - ft);
     }
-#endif
-#ifdef ULTRA
-    // occlusion belongs to the ambient light: ease it off where the sun is plainly doing the work
-    { float ml = dot(mesh.rgb, vec3(0.2126, 0.7152, 0.0722)) / max(dot(uSunE, vec3(0.333)), 1e-3); mesh.rgb *= mix(1.0, aoAt(vUv), mix(0.92, 0.42, smoothstep(0.01, 0.12, ml))); }
 #endif
     col = col * (1.0 - mesh.a) + mesh.rgb * T + L * mesh.a;
   }
@@ -538,7 +532,7 @@ export class Pipeline {
     }
     // Ultra keeps the exhaust's coverage in the frame's alpha, so the steam must leave it alone
     Object.assign(this.mats.over, { blendSrcAlpha: this.ultra ? ZeroFactor : null, blendDstAlpha: this.ultra ? OneFactor : null });
-    if (this.ultra) { this.post ??= new UltraPost(this.renderer, this.u, this.fxu.uNF); this.mats.comp.uniforms.tAO = this.post.aoTex; }
+    if (this.ultra) { this.post ??= new UltraPost(this.renderer, this.u, this.fxu.uNF); }
     else if (this.post) { this.post.dispose(); }
   }
 
@@ -666,7 +660,7 @@ export class Pipeline {
     r.setClearColor(0x000000, 0);
     r.clear(true, true, false);
     r.render(this.scene, camera);
-    post?.occlusion(this.mesh.depthTexture!);
+    const shaded = post ? post.occlusion(this.mesh.texture, this.mesh.depthTexture!, u.uSunE.value) : this.mesh.texture;
 
     // clouds: noisy half-resolution march, then temporal resolve
     this.mats.cloud.uniforms.uSteps.value = this.q.cloud;
@@ -696,7 +690,7 @@ export class Pipeline {
     }
 
     const cu = this.mats.comp.uniforms;
-    cu.tMesh.value = this.mesh.texture; cu.tDepth.value = this.mesh.depthTexture;
+    cu.tMesh.value = shaded; cu.tDepth.value = this.mesh.depthTexture;
     cu.tCloud.value = cur.textures[0]; cu.tCloudD.value = cur.textures[1];
     cu.uSteps.value = this.q.air;
     this.pass(this.mats.comp, this.hdr);

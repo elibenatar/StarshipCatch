@@ -124,7 +124,8 @@ class Game {
 
   private quality() {
     this.pipe.setQuality(this.setup.quality);
-    this.view.setShadow(this.pipe.q.shadow); this.view.setExtreme(this.pipe.extreme); this.view.setUltra(this.pipe.ultra); this.cams.dunes = this.pipe.extreme;
+    this.view.setShadow(this.pipe.q.shadow); this.view.setExtreme(this.pipe.extreme); this.view.setUltra(this.pipe.ultra);
+    if (this.pipe.ultra) this.view.prime(); // compile its effects now, not at the first ignition this.cams.dunes = this.pipe.extreme;
     this.pipe.dynScale = 1;
   }
 
