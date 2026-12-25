@@ -55,7 +55,7 @@ export const BOOSTER: VehicleSpec = {
   thrustVac: 2.70e6, thrustSL: 2.45e6, mdot: 2.70e6 / (350 * 9.80665),
   minThrottle: 0.35, gimbalMax: 15 * DEG,
   rcs: [5.5e6, 1.2e6, 5.5e6],
-  catchY: 60, pinReach: 5.8,
+  catchY: 63.6, pinReach: 5.8,
   maxRate: 14 * DEG, tiltMax: 16 * DEG,
 };
 

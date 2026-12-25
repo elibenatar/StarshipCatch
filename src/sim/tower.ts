@@ -12,7 +12,7 @@ export const TOWER = {
   minAngle: -13 * DEG,
   rate: 13 * DEG,
   /** Top of the landing rails when waiting for a catch. */
-  railY: 95,
+  railY: 126,
   /** Where the vehicle axis should come down. */
   catchX: 21,
 };

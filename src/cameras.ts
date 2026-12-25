@@ -1,9 +1,13 @@
 import { Matrix4, Vector3, type PerspectiveCamera } from 'three';
 import type { Sim } from './sim/sim.ts';
+import { DUNE_CAM, duneHeight } from './render/dunes.ts';
 import { clamp, DEG, lerp, smoothstep, upAt } from './sim/world.ts';
 
-export const CAMERAS = ['Chase', 'Onboard', 'Tower', 'Ground', 'Drone'] as const;
-export type CameraName = (typeof CAMERAS)[number];
+export type CameraName = 'Chase' | 'Flap' | 'Onboard' | 'Ship' | 'Tower' | 'Ground' | 'Drone';
+const VIEWS: Record<'booster' | 'ship', CameraName[]> = {
+  booster: ['Chase', 'Onboard', 'Ship', 'Tower', 'Ground', 'Drone'],
+  ship: ['Chase', 'Flap', 'Onboard', 'Tower', 'Ground', 'Drone'],
+};
 
 const wrap = (a: number) => Math.atan2(Math.sin(a), Math.cos(a));
 
@@ -31,8 +35,16 @@ export class Cameras {
     });
     el.addEventListener('wheel', (e) => { e.preventDefault(); this.zoom = clamp(this.zoom * Math.exp(e.deltaY * 0.0011), 0.35, 9); }, { passive: false });
   }
-  get name(): CameraName { return CAMERAS[this.index]; }
-  next() { this.index = (this.index + 1) % CAMERAS.length; }
+  private kind: 'booster' | 'ship' = 'booster';
+  /** Set for Extreme, where the ground camera stands among real dunes. */
+  dunes = false;
+  get name(): CameraName { return VIEWS[this.kind][this.index]; }
+  next(s: Sim) {
+    this.index = (this.index + 1) % VIEWS[this.kind].length;
+    if (this.name === 'Ship' && !this.shipNear(s)) this.index++;
+  }
+  /** The view from the departing ship only makes sense until it has gone. */
+  private shipNear(s: Sim) { return s.t < 60 && s.other.pos.distanceTo(s.pos) < 30000; }
   recentre() { this.yaw = 0; this.pitch = 0; this.zoom = 1; }
   cut() { this.fresh = true; }
   reset() { this.index = 0; this.recentre(); this.cut(); }
@@ -50,6 +62,8 @@ export class Cameras {
   }
 
   update(s: Sim, cam: PerspectiveCamera, dt: number, menuOrbit = -1) {
+    this.kind = s.spec.kind;
+    if (this.name === 'Ship' && !this.shipNear(s)) { this.index = 0; this.fresh = true; }
     const booster = s.spec.kind === 'booster', name = this.name;
     const up = upAt(s.pos);
     const mid = s.pointAt(s.spec.length * (booster ? 0.5 : 0.46), new Vector3());
@@ -62,9 +76,9 @@ export class Cameras {
 
     if (menuOrbit >= 0) {
       // slow drift on the sunlit side, framed so the tower stands clear of the menu column
-      const a = 1.25 + Math.sin(menuOrbit * 0.03) * 0.5, r = 172;
-      this.pos.set(14 + Math.sin(a) * r, 58 + Math.sin(menuOrbit * 0.05) * 12, Math.cos(a) * r);
-      this.look(new Vector3(8 - Math.cos(a) * 13, 84, Math.sin(a) * 13), camUp, cam, 41);
+      const a = 1.25 + Math.sin(menuOrbit * 0.03) * 0.5, r = 196;
+      this.pos.set(14 + Math.sin(a) * r, 92 + Math.sin(menuOrbit * 0.05) * 12, Math.cos(a) * r);
+      this.look(new Vector3(8 - Math.cos(a) * 15, 104, Math.sin(a) * 15), camUp, cam, 41);
       return;
     }
 
@@ -79,20 +93,28 @@ export class Cameras {
       // aim a little low so the flight display does not cover the vehicle
       this.look(mid.addScaledVector(up, -0.075 * d), camUp, cam, fov, s, dt);
       this.viewAz = az;
+    } else if (name === 'Flap' || name === 'Ship') {
+      // bolted to a forward flap, looking aft along the hull: belly below, sky or Earth beyond
+      const q = booster ? s.other.q : s.q, at = booster ? s.other.pos : s.pointAt(0, new Vector3());
+      this.pos.set(-7.0, 43.0, 0.2).applyQuaternion(q).add(at);
+      const to = new Vector3(-4.9, 0, 9.4).applyQuaternion(q).add(at);
+      this.look(to, new Vector3(...(booster ? [1, 0, -0.35] : [0.75, 0, -0.65]) as [number, number, number]).applyQuaternion(q), cam, 80, s, dt);
+      this.viewAz = this.az + this.yaw;
+      cam.near = 0.25; cam.updateProjectionMatrix();
     } else if (name === 'Onboard') {
       const R = s.spec.radius;
-      const local = booster ? new Vector3(-2.2, 57.5 - s.com, -(R + 2.7)) : new Vector3(-5.4, 41.5 - s.com, -4.6);
+      const local = booster ? new Vector3(-2.2, 60.5 - s.com, -(R + 2.7)) : new Vector3(-5.4, 41.5 - s.com, -4.6);
       const at = booster ? new Vector3(-0.6, 4 - s.com, -(R - 2.2)) : new Vector3(-3.6, 4 - s.com, -3.6);
       this.pos.copy(local.applyQuaternion(s.q)).add(s.pos);
       camUp = new Vector3(0, 0, -1).applyQuaternion(s.q);
       this.look(at.applyQuaternion(s.q).add(s.pos), camUp, cam, 74, s, dt);
       this.viewAz = this.az + this.yaw;
     } else {
-      const spot = { Tower: new Vector3(9.5, 134, -9), Ground: new Vector3(760, 5, 980), Drone: new Vector3(118, 128, 128) }[name as 'Tower' | 'Ground' | 'Drone'];
+      const spot = { Tower: new Vector3(10.6, 148.4, -6.6), Ground: new Vector3(DUNE_CAM.x, this.dunes ? duneHeight(DUNE_CAM.x, DUNE_CAM.z) + 1.9 : 5, DUNE_CAM.z), Drone: new Vector3(128, 152, 138) }[name as 'Tower' | 'Ground' | 'Drone'];
       this.pos.copy(spot);
       const d = mid.distanceTo(spot), size = s.spec.length;
       fov = clamp((2 * Math.atan((size * (name === 'Tower' ? 1.1 : 1.5)) / 2 / d)) / DEG, 0.35, name === 'Tower' ? 78 : 52);
-      if (name === 'Drone' && d < 420) { const k = smoothstep(420, 160, d); mid.lerp(new Vector3(14, 80, 0), k * 0.5); fov = lerp(fov, 46, k); }
+      if (name === 'Drone' && d < 420) { const k = smoothstep(420, 160, d); mid.lerp(new Vector3(14, 108, 0), k * 0.5); fov = lerp(fov, 46, k); }
       this.look(mid, new Vector3(0, 1, 0), cam, fov * clamp(this.zoom, 0.35, 2.5), s, dt * 0.4);
       this.viewAz = Math.atan2(this.fwd.x, -this.fwd.z);
     }

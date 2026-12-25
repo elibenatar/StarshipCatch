@@ -28,6 +28,8 @@ uniform vec2 uCloudDrift;
 uniform vec3 uFirePos;      // engine glow, tower frame
 uniform vec3 uFireCol;
 uniform float uFrame;
+uniform float uHaze;        // extra low-level haze, 1 = clean marine air
+uniform float uBank;        // old launch smoke hanging over the site
 
 vec3 transTo(float h, float mu) {
   return textureLod(tTrans, vec2(sign(mu) * sqrt(abs(mu)) * 0.5 + 0.5, sqrt(clamp(h / H_TOP, 0.0, 1.0))) * vec2(255.0/256.0, 63.0/64.0) + vec2(0.5/256.0, 0.5/64.0), 0.0).rgb;
@@ -90,12 +92,39 @@ float cloudDensity(vec3 p, float h, float lod) {
   vec4 n = textureLod(tNoise3, q / vec3(3300.0, 2400.0, 3300.0), lod);
   float d = cov * prof - (1.0 - n.r) * 0.62;
   if (d <= 0.0) return 0.0;
+#ifdef EXTREME
+  if (lod < 1.2) d -= (1.0 - textureLod(tNoise3, q / 190.0 + vec3(0.0, -uTime * 0.006, 0.0), 0.0).g) * 0.12 * (1.3 - cov);
+#endif
   if (lod < 2.5) {
     float e = textureLod(tNoise3, q / 610.0 + vec3(0.0, -uTime * 0.004, 0.0), lod).g;
     d -= (1.0 - e) * 0.22 * (1.0 - y * 0.4);
   }
   return max(d, 0.0) * 0.055;
 }
+#ifdef EXTREME
+// thin ice cloud at 9 km, combed out by the wind
+float cirrus(vec2 xz) {
+  vec2 p = xz + uCloudDrift * 2.0;
+  vec2 wv = (textureLod(tNoise, p / 190000.0, 0.0).rg - 0.5) * 9000.0;
+  vec2 q = mat2(0.82, 0.57, -0.57, 0.82) * (p + wv);
+  float a = textureLod(tNoise, q / vec2(210000.0, 34000.0), 0.0).r, b = textureLod(tNoise, q / vec2(52000.0, 9000.0) + 0.3, 0.0).g;
+  float c = textureLod(tNoise, p / 160000.0 + 0.6, 0.0).r, f = textureLod(tNoise, q / vec2(15000.0, 2600.0), 0.0).b;
+  float d = a * 0.5 + b * 0.34 + f * 0.16;
+  return smoothstep(0.52, 1.05, d + (c - 0.5) * 1.0) * 0.20;
+}
+// launch smoke from a few minutes ago: a broad, soft, slightly brown bank leaning downwind
+float bankDensity(vec3 p, float h) {
+  vec3 c = vec3(-420.0 + uCloudDrift.x * 0.5, 520.0, -260.0 + uCloudDrift.y * 0.5);
+  vec3 q = (vec3(p.x, h, p.z) - c) / vec3(1150.0, 430.0, 900.0);
+  float e = 1.0 - dot(q, q);
+  if (e <= 0.0) return 0.0;
+  vec3 w = vec3(p.x + uCloudDrift.x * 0.5, h, p.z + uCloudDrift.y * 0.5);
+  float n = textureLod(tNoise3, w / 1500.0, 0.0).r * 0.62 + textureLod(tNoise3, w / 420.0, 0.0).r * 0.38;
+  float d = e * 0.95 - (1.0 - n) * 1.05;
+  d -= (1.0 - textureLod(tNoise3, w / 130.0, 0.0).g) * 0.12;
+  return smoothstep(0.0, 0.55, d) * 0.0052 * uBank;
+}
+#endif
 float cloudShadow(vec2 xz) {
   vec2 p = xz + uSun.xz / max(uSun.y, 0.12) * 1600.0;
   return 1.0 - 0.72 * smoothstep(0.35, 0.85, cloudCover(p));
@@ -106,12 +135,24 @@ float cloudShadow(vec2 xz) {
 export const GROUND = /* glsl */ `
 uniform sampler2D tL0, tL1, tL2, tM0, tM1, tM2;
 uniform float uPad; // floodlights
+#ifdef EXTREME
+uniform sampler2D tXA; // wetness and vegetation; in Extreme tL0 and tM0 hold the matching winter pass
+#endif
 vec3 decodeAlbedo(vec3 c) { return pow(c, vec3(2.2)) * 0.6; }
 vec4 noiseAt(vec2 p, vec2 gx, vec2 gy, float s) { return textureGrad(tNoise, p / s, gx / s, gy / s); }
 const mat2 M1 = mat2(0.809, 0.588, -0.588, 0.809), M2 = mat2(0.309, -0.951, 0.951, 0.309);
 // two rotated scales averaged, so the tile never lines up with itself
 vec4 noiseMix(vec2 p, vec2 gx, vec2 gy, float s) { return (noiseAt(M1 * p, M1 * gx, M1 * gy, s) + noiseAt(M2 * p + 31.0, M2 * gx, M2 * gy, s * 2.63)) * 0.5; }
 
+#ifdef EXTREME
+// smooth (B-spline) magnification, so contours drawn through the 10 m texels come out as curves
+vec4 smoothTex(sampler2D t, vec2 uv, vec2 gx, vec2 gy) {
+  vec2 q = uv * 2048.0 - 0.5, f = fract(q), i = q - f + 0.5;
+  vec2 w0 = f * (-0.5 + f * (0.5 - f / 6.0)) + 1.0 / 6.0, w1 = 2.0 / 3.0 + f * f * (-1.0 + 0.5 * f), w3 = f * f * f / 6.0, w2 = 1.0 - w0 - w1 - w3;
+  vec2 a = w0 + w1, b = w2 + w3, p = (i + w1 / a - 1.0) / 2048.0, r = (i + w3 / b + 1.0) / 2048.0;
+  return (textureGrad(t, p, gx, gy) * a.x + textureGrad(t, vec2(r.x, p.y), gx, gy) * b.x) * a.y + (textureGrad(t, vec2(p.x, r.y), gx, gy) * a.x + textureGrad(t, r, gx, gy) * b.x) * b.y;
+}
+#endif
 vec3 skyAmbient(float mu) {
   vec3 m = multiAt(50.0, mu);
   vec3 t = transTo(0.0, mu);
@@ -150,13 +191,49 @@ vec3 shadeGround(vec3 rd, float t, vec2 g, vec2 gx, vec2 gy, bool rough) {
     alb = mix(alb, decodeAlbedo(textureGrad(tL1, u1, a, b).rgb), w1);
     mask = mix(mask, textureGrad(tM1, u1, a, b).rg, w1);
   }
+#ifndef EXTREME
   if (w0 > 0.0) {
     vec2 a = gx / 20480.0, b = gy / 20480.0;
     alb = mix(alb, decodeAlbedo(textureGrad(tL0, u0, a, b).rgb), w0);
     mask = mix(mask, textureGrad(tM0, u0, a, b).rg, w0);
   }
+#endif
   float px = max(length(gx), length(gy));
+  float open = 1.0; // open water, as against a film on the flats
+  float veg = 0.0;
+#ifdef EXTREME
+  float hz = 0.0;
+  if (w0 > 0.0) {
+    // bend the 10 m imagery by a few metres of noise, so its edges break up instead of blurring
+    float fine = smoothstep(45.0, 6.0, px);
+    vec2 jw = ((noiseMix(g, gx, gy, 83.0).rg - 0.5) * 26.0 + (noiseMix(g + 9.0, gx, gy, 19.0).gb - 0.5) * 9.0) * fine;
+    vec2 ux = (g + jw) / 20480.0 + 0.5, a = gx / 20480.0, b = gy / 20480.0;
+    vec3 xa = decodeAlbedo(smoothTex(tL0, ux, a, b).rgb); vec2 xm = smoothTex(tM0, ux, a, b).rg, aux = smoothTex(tXA, ux, a, b).rg;
+    float n1 = noiseMix(g + 40.0, gx, gy, 47.0).g, n2 = noiseMix(g + 80.0, gx, gy, 9.0).b;
+    float nz = (n1 * 0.65 + n2 * 0.35 - 0.5) * fine;
+    float deep = smoothstep(0.5 - 0.10, 0.5 + 0.10, xm.x + nz * 0.5);
+    float film = smoothstep(0.79, 0.86, aux.r + nz * 0.6) * (1.0 - smoothstep(0.42, 0.6, aux.g));
+    veg = smoothstep(0.38, 0.52, aux.g + nz * 0.95) * (1.0 - film);
+    float sea = smoothstep(0.0, 260.0, g.x - 780.0);
+    xa *= 1.45;
+    xa = mix(xa, mix(xa, vec3(0.012, 0.040, 0.060), 0.62), sea);
+    // wet mud is darker and warmer than dry; marsh grass is olive with straw through it
+    float damp = smoothstep(0.55, 0.8, aux.r) * (1.0 - film);
+    xa *= mix(1.0, 0.72, damp * 0.8);
+    vec3 grass = mix(vec3(0.066, 0.072, 0.034), vec3(0.155, 0.122, 0.070), smoothstep(0.35, 0.75, n1 * 0.6 + n2 * 0.4));
+    xa = mix(xa, mix(xa * vec3(1.12, 0.98, 0.9), grass, 0.42), veg * fine);
+    // dried crust against darker damp mud, with firm edges
+    float crust = smoothstep(0.46, 0.54, n1 * 0.55 + n2 * 0.2 + noiseMix(g + 21.0, gx, gy, 173.0).r * 0.25 + (aux.r - 0.5) * -0.25);
+    xa *= mix(1.0, mix(0.72, 1.18, crust), (1.0 - veg) * (1.0 - film) * smoothstep(20.0, 4.0, px) * (1.0 - sea));
+    alb = mix(alb, xa, w0);
+    mask = mix(mask, vec2(max(deep, film), xm.y), w0);
+    open = mix(1.0, max(deep * smoothstep(0.35, 0.8, xm.x), sea), w0);
+    hz = w0;
+  }
+  float water = mix(smoothstep(0.35, 0.65, mask.x), mask.x, hz);
+#else
   float water = smoothstep(0.35, 0.65, mask.x);
+#endif
   vec3 n = up;
   if (!rough && px < 60.0) {
     // procedural detail below the 10 m imagery
@@ -167,12 +244,21 @@ vec3 shadeGround(vec3 rd, float t, vec2 g, vec2 gx, vec2 gy, bool rough) {
     // scrub on the darker, vegetated ground
     float scrub = smoothstep(0.54, 0.66, a.b) * k * smoothstep(0.16, 0.07, alb.r);
     alb = mix(alb, vec3(0.028, 0.038, 0.016), scrub * 0.75);
+#ifdef EXTREME
+    vec4 t1 = noiseMix(g, gx, gy, 5.3), t2 = noiseMix(g + 5.0, gx, gy, 2.1);
+    float tuft = smoothstep(4.0, 0.25, px) * k;
+    alb *= mix(1.0, 0.45 + 1.1 * t1.g, tuft * mix(0.35, 0.85, veg)) * mix(1.0, 0.6 + 0.8 * t2.r, tuft * 0.6 * smoothstep(1.0, 0.1, px));
+    n = normalize(n + vec3(t1.r - 0.5, 0.0, t1.b - 0.5) * tuft * mix(0.35, 1.5, veg));
+#endif
     float bush = smoothstep(0.55, 0.68, noiseMix(g + 3.0, gx, gy, 37.0).g) * k * smoothstep(3.0, 0.3, px) * smoothstep(0.42, 0.2, alb.r);
     alb = mix(alb, alb * vec3(0.38, 0.45, 0.30), bush * 0.8);
     n = normalize(n + vec3(a.g - 0.5, 0.0, a.b - 0.5) * 0.35 * k * smoothstep(8.0, 0.3, px));
   }
   float mu = dot(up, uSun);
   float shadow = rough ? 1.0 : cloudShadow(g);
+#ifdef EXTREME
+  if (!rough && dot(g, g) < 160000.0) shadow *= steamShade(vec3(g.x, 1.0, g.y));
+#endif
   vec3 sunL = uSunE * transTo(0.0, mu) * shadow;
   vec3 amb = skyAmbient(mu) * mix(1.0, 0.75, 1.0 - shadow);
   vec3 col = alb * (sunL * max(dot(n, uSun), 0.0) + amb) / PI;
@@ -184,19 +270,20 @@ vec3 shadeGround(vec3 rd, float t, vec2 g, vec2 gx, vec2 gy, bool rough) {
     if (!rough && ripple > 0.0) {
       vec2 d1 = vec2(-0.8, 0.55) * uTime, d2 = vec2(-0.45, -0.9) * uTime;
       vec4 a = noiseMix(g + d1 * 5.0, gx, gy, 97.0), b = noiseMix(g + d2 * 2.2, gx, gy, 31.0), c = noiseMix(g + d1 * 11.0, gx, gy, 383.0);
-      w = ((a.rg - 0.5) * 0.24 + (b.gb - 0.5) * 0.21 + (c.rg - 0.5) * 0.17) * ripple;
+      w = ((a.rg - 0.5) * 0.24 + (b.gb - 0.5) * 0.21 + (c.rg - 0.5) * 0.17) * ripple * mix(0.10, 1.0, open);
     }
     vec3 wn = normalize(up + vec3(w.x, 0.0, w.y));
     vec3 v = -rd;
     float nv = max(dot(wn, v), 0.03);
     float fres = 0.02 + 0.98 * pow(1.0 - nv, 5.0);
-    fres *= mix(0.62, 1.0, ripple); // unresolved waves tilt towards the viewer at grazing angles
+    fres *= mix(mix(0.62, 1.0, ripple), 0.92, 1.0 - open); // unresolved waves tilt towards the viewer at grazing angles
     vec3 rdir = reflect(rd, wn); rdir.y = abs(rdir.y);
     vec3 refl = skyMirror(rdir, mu) * mix(0.8, 1.0, shadow);
     vec3 h = normalize(v + uSun);
-    float a2 = mix(0.018, 0.006, ripple), nh = max(dot(wn, h), 0.0);
+    float a2 = mix(0.0035, mix(0.018, 0.006, ripple), open), nh = max(dot(wn, h), 0.0);
     float dd = nh * nh * (a2 - 1.0) + 1.0;
     float spec = a2 / (PI * dd * dd) * 0.25 / max(nv, 0.15) * (0.02 + 0.98 * pow(1.0 - max(dot(v, h), 0.0), 5.0));
+    alb *= mix(0.62, 1.0, open);
     vec3 body = alb * (sunL * max(mu, 0.0) + amb) / PI;
     vec3 wc = body * (1.0 - fres) + refl * fres + sunL * spec * max(mu, 0.0);
     // surf along the beach by the pad
@@ -257,7 +344,7 @@ vec3 marchAir(vec3 rd, float muUp, float tMax, int N, float jitter, vec4 cloud, 
     prev = te;
     float h = max(heightAt(muUp, t), 0.0);
     float mus = ((R_E + uAlt) * mu0 + t * c) / (R_E + h);
-    float dr = exp(-h / ${f(ATM.hr)}), dm = exp(-h / ${f(ATM.hm)}), dz = max(0.0, 1.0 - abs(h - 25000.0) / 15000.0);
+    float dr = exp(-h / ${f(ATM.hr)}), dm = exp(-h / ${f(ATM.hm)}) * uHaze, dz = max(0.0, 1.0 - abs(h - 25000.0) / 15000.0);
     vec3 ext = RAY * dr + MIE_E * dm + OZO * dz;
     vec3 sc = RAY * dr * pr + MIE_S * dm * pm;
     vec3 S = uSunE * (sc * transTo(h, mus) + (RAY * dr + MIE_S * dm) * multiAt(h, mus));

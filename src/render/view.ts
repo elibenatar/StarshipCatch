@@ -2,6 +2,8 @@ import { Color, DirectionalLight, Object3D, PointLight, Quaternion, SpotLight, V
 import type { Pipeline } from './pipeline.ts';
 import { buildBooster, buildShip, type VehicleModel } from './vehicles.ts';
 import { Site } from './site.ts';
+import { buildDunes } from './dunes.ts';
+import { Steam } from './steam.ts';
 import { Particles, Plasma, Plume } from './fx.ts';
 import { surf } from './materials.ts';
 import { BOOSTER, SHIP } from '../sim/specs.ts';
@@ -17,6 +19,9 @@ const LIGHT: Record<TimeOfDay, { el: number; az: number; power: number; exp: num
   sunset: { el: 6, az: 247, power: 21, exp: 0.85, night: 0 },
   night: { el: 38, az: 205, power: 0.2, exp: 5.6, night: 1 },
 };
+
+/** A clear winter afternoon, as in the footage Extreme is matched to: low sun over the flats to the south-west. */
+const CLEAR_AFTERNOON = { el: 25, az: 230, power: 21, exp: 0.42, night: 0 };
 
 const Y = new Vector3(0, 1, 0);
 const a1 = new Vector3(), a2 = new Vector3(), a3 = new Vector3(), q1 = new Quaternion(), q2 = new Quaternion();
@@ -35,6 +40,10 @@ export class View {
   private readonly fire = new PointLight(0xffb27a, 0, 0, 2);
   private readonly floods: SpotLight[] = [];
   private tod: TimeOfDay = 'dawn';
+  private extreme = false;
+  private dunes: ReturnType<typeof buildDunes> | null = null;
+  readonly steam = new Steam();
+  private wasLit = false; private after = 0; private linger = 0;
   private acc = { dust: 0, rcs: 0, stage: 0, vent: 0, burn: 0 };
   private burnT = 0;
   private readonly crashPos = new Vector3();
@@ -48,6 +57,8 @@ export class View {
     this.shipPlume = new Plume(SHIP.engines, fxu, [1.0, 2.95, 0]);
     this.plasma = new Plasma(fxu);
     this.particles = new Particles(4000, fxu);
+    pipe.u.tSteam.value = this.steam.tex;
+    scene.add(this.site.far);
     fx.add(this.boosterPlume.mesh, this.shipPlume.mesh, this.plasma.mesh, this.particles.mesh);
     const L = this.sunLight;
     L.castShadow = true; L.shadow.normalBias = 0.12; L.shadow.bias = -0.0002; L.shadow.radius = 2.5;
@@ -60,9 +71,22 @@ export class View {
     }
   }
 
+  private get look() { return this.extreme && this.tod === 'midday' ? CLEAR_AFTERNOON : LIGHT[this.tod]; }
+
+  /** Extreme swaps in the heavier effects; everything else is shared. */
+  setExtreme(on: boolean) {
+    if (on !== this.extreme) {
+      this.extreme = on;
+      for (const f of [this.boosterPlume, this.shipPlume, this.plasma, this.particles]) f.setExtreme(on);
+      this.steam.clear();
+      this.setTime(this.tod);
+    }
+    if (on && !this.dunes) { this.dunes = buildDunes(); this.site.group.add(this.dunes); }
+  }
+
   setTime(t: TimeOfDay) {
     this.tod = t;
-    const l = LIGHT[t], e = l.el * DEG, a = l.az * DEG;
+    const l = this.look, e = l.el * DEG, a = l.az * DEG;
     this.pipe.sun.set(Math.cos(e) * Math.sin(a), Math.sin(e), -Math.cos(e) * Math.cos(a));
     this.pipe.sunIntensity = l.power;
     this.pipe.cutHistory();
@@ -75,10 +99,10 @@ export class View {
   }
 
   reset(s: Sim) {
-    this.particles.clear(); this.burnT = 0;
+    this.particles.clear(); this.steam.clear(); this.burnT = 0; this.after = 0; this.wasLit = false; this.linger = 0;
     this.acc = { dust: 0, rcs: 0, stage: 0, vent: 0, burn: 0 };
     surf.uScorch.value = s.spec.kind === 'booster' ? 0.55 : 0.3;
-    this.pipe.u.uCover.value = { calm: 0.36, breezy: 0.45, strong: 0.55 }[s.wind.level];
+    this.pipe.u.uCover.value = { calm: this.extreme ? 0.35 : 0.36, breezy: 0.45, strong: 0.55 }[s.wind.level];
   }
 
   /** Build every shader before play starts. */
@@ -165,7 +189,9 @@ export class View {
     if (s.spec.kind === 'booster' && !s.separated && s.t > 0.6) { this.acc.stage += dt * 150 * smoothstep(0.6, 1.6, s.t); while (this.acc.stage > 1) { this.acc.stage--; this.stagePuff(s, 0.8); } }
     // exhaust striking the pad or the sea
     const base = s.pointAt(0, a3), low = base.y;
-    if (s.thrust > 0 && low < 190 && Math.abs(base.x) < 60000) {
+    const atPad = this.extreme && Math.hypot(base.x - TOWER.catchX, base.z) < 190;
+    if (atPad) this.padSteam(s, low, dt);
+    if (s.thrust > 0 && low < 190 && Math.abs(base.x) < 60000 && !atPad) {
       const down = a1.copy(Y).applyQuaternion(s.q).negate();
       const k = smoothstep(190, 40, low) * clamp(s.thrust / 8e6, 0.25, 2);
       const x = base.x + (down.x / Math.max(-down.y, 0.4)) * low, z = base.z + (down.z / Math.max(-down.y, 0.4)) * low;
@@ -178,13 +204,31 @@ export class View {
       }
     }
     // cold vapour from the vents after the catch, and while falling
-    const vent = s.outcome === 'caught' ? 26 : s.lit === 0 && s.speed < 60 ? 9 : 0;
+    const vent = s.outcome === 'caught' ? 14 : s.lit === 0 && s.speed < 60 ? 9 : 0;
     this.acc.vent += dt * vent;
     while (this.acc.vent > 1) {
       this.acc.vent--;
       const sd = Math.random() < 0.5 ? 1 : -1, hy = s.spec.kind === 'booster' ? (Math.random() < 0.5 ? 1.5 : 45) : 2;
       const dir = new Vector3(sd * 0.5, 0, -0.86).applyQuaternion(s.q);
       P.emit({ pos: s.pointAt(hy, new Vector3()).addScaledVector(dir, 4.8), vel: dir.clone().multiplyScalar(7 + Math.random() * 6).add(s.vel), size: 0.8, grow: 3.4, life: 2.6 + Math.random() * 1.6, color: [0.93, 0.95, 0.97], alpha: 0.26, drag: 1.4, rise: -0.7 });
+    }
+  }
+
+  /** Water from the deck and exhaust in the trench: two great billows, one out of each side of the mount. */
+  private padSteam(s: Sim, low: number, dt: number) {
+    const k = s.thrust > 0 ? clamp(s.thrust / 8e6, 0.35, 1.7) * smoothstep(420, 120, low) : 0;
+    this.linger = k > 0.05 ? 1 : Math.max(0, this.linger - dt / 6);
+    const rate = Math.max(k * 8.5, this.linger * 3.0);
+    this.acc.dust += dt * rate;
+    const mx = TOWER.catchX + 1, st = this.steam;
+    st.wind.set(s.windV.x, 0, s.windV.z).multiplyScalar(0.55);
+    while (this.acc.dust > 1) {
+      this.acc.dust--;
+      const side = Math.random() < 0.5 ? 0 : Math.PI, a = side + (Math.random() + Math.random() - 1) * 1.0, r = Math.random();
+      const sp = (20 + 34 * r) * Math.sqrt(Math.max(k, 0.3)), sx = Math.sin(a), sz = Math.cos(a);
+      st.emit(mx + sx * 13, 5 + Math.random() * 7, sz * 14, sx * sp, 2 + Math.random() * 4, sz * sp, 6 + 3 * Math.random(), 3.0 + 2.2 * Math.random(), 17 + 13 * Math.random(), 0.85 + 0.5 * Math.random());
+      // a low skirt that stays on the ground and feeds the columns
+      if (Math.random() < 0.55) st.emit(mx + sx * 20 + rnd(14), 5, sz * 26 + rnd(14), sx * sp * 0.8, 0, sz * sp * 0.8, 6, 2.0, 16, 0.75, 0.16);
     }
   }
 
@@ -200,6 +244,8 @@ export class View {
     const near = Math.hypot(cam.x, cam.y, cam.z);
     this.site.group.visible = near < 90000;
     this.site.group.position.copy(O).negate();
+    if (this.dunes) this.dunes.visible = this.extreme && cam.y < 45 && Math.hypot(cam.x - 255, cam.z - 985) < 700;
+    this.site.far.position.copy(O).negate(); this.site.far.visible = near < 60000;
     this.site.update(s.tower);
     const own: VehicleModel = booster ? this.booster : this.ship;
     const base = s.pointAt(0, new Vector3()).sub(O);
@@ -214,20 +260,33 @@ export class View {
       this.ship.root.userData.nose = Y; this.ship.update(s);
     } else this.booster.root.visible = false;
 
+    // hull state: heat, scorching, and the direction the air is coming from
+    surf.uChar.value = booster ? 0 : 0.12 + 0.88 * smoothstep(60e3, 40e3, s.alt);
+    surf.uPlasma.value = booster || gone ? 0 : clamp(s.heat, 0, 1) ** 2 * 1.15;
+    if (!booster) surf.uFlowB.value.copy(s.va).normalize().applyQuaternion(q2.copy(s.q).invert());
+    surf.uFrost.value = booster ? 1 : 0;
+
+    // leftover propellant burns lazily below the engines for a few seconds after shutdown
+    const lit = s.lit > 0;
+    if (this.wasLit && !lit && !gone && s.air.rho > 0.4) this.after = 1;
+    if (lit || gone) this.after = 0;
+    this.wasLit = lit; this.after = Math.max(0, this.after - dt / 6.5);
+
     // plumes
     const press = s.air.p, lv = s.engines.map((e) => (gone ? 0 : e.level));
     const steps = P.q.plume;
     q1.copy(s.q).multiply(q2.setFromAxisAngle(a1.set(1, 0, 0), s.gimbal.x * s.spec.gimbalMax * 0.9)).multiply(q2.setFromAxisAngle(a1.set(0, 0, 1), s.gimbal.z * s.spec.gimbalMax * 0.9));
     const facing = s.va.length() > 1 ? -a1.copy(Y).applyQuaternion(s.q).dot(s.va) / s.va.length() : 0;
     const wrap = s.thrust > 0 && facing > 0.4 ? clamp((s.dynP * 64 * 6) / Math.max(s.thrust, 1), 0, 1) * smoothstep(6e3, 45e3, s.dynP) : 0;
-    const night = LIGHT[this.tod].night, gain = night ? 0.16 : 1;
-    const off = booster ? -0.85 : 0.85;
+    const night = this.look.night, gain = night ? 0.16 : 1;
+    const off = booster ? 0 : 0.55;
     const nozzle = a2.set(0, off, 0).applyQuaternion(s.q).add(base);
     const mine = booster ? this.boosterPlume : this.shipPlume;
+    mine.after = this.extreme ? this.after * (0.72 + 0.28 * Math.sin(this.time * 5.1) * Math.sin(this.time * 3.3)) : 0;
     mine.update(lv, nozzle, q1, camRel, press, wrap, steps, gain);
     if (booster) {
       const o = s.other, k = smoothstep(0.6, 1.9, s.t) * (otherD < 220000 ? 1 : 0);
-      const at = a2.set(0, 0.85, 0).applyQuaternion(o.q).add(o.pos).sub(O);
+      const at = a2.set(0, 0.2, 0).applyQuaternion(o.q).add(o.pos).sub(O);
       const early = 1 - smoothstep(HOT_END - 0.3, HOT_END + 1.4, s.t);
       this.shipPlume.update(SHIP.engines.map(() => k), at, o.q, camRel, 8 + early * 2600, 0, steps, gain * (1 - early * 0.35));
     } else this.boosterPlume.mesh.visible = false;
@@ -245,7 +304,7 @@ export class View {
     const m = Math.max(a1.x, a1.y, a1.z, 1e-6);
     this.sunLight.color.setRGB(a1.x / m, a1.y / m, a1.z / m); this.sunLight.intensity = m;
     const nearTower = Math.hypot(s.pos.x, s.pos.z) < 500 && s.pos.y < 700;
-    const c = nearTower ? a2.set(20, 70, 0).sub(O).multiplyScalar(0.5) : a2.set(0, 0, 0);
+    const c = nearTower ? a2.set(20, 95, 0).sub(O).multiplyScalar(0.5) : a2.set(0, 0, 0);
     this.sunLight.target.position.copy(c);
     this.sunLight.position.copy(c).addScaledVector(P.sun, 420);
     const pw = s.thrust / 8e6;
@@ -258,7 +317,7 @@ export class View {
     u.uFirePos.value.copy(this.fire.position).add(O);
     u.uFireCol.value.set(1, 0.62, 0.36).multiplyScalar(this.fire.intensity * 9);
     for (const f of this.floods) {
-      f.position.copy(f.userData.at as Vector3).sub(O); f.target.position.set(6, 78, 0).sub(O);
+      f.position.copy(f.userData.at as Vector3).sub(O); f.target.position.set(6, 98, 0).sub(O);
       f.intensity = night * 17000;
     }
     u.uNight.value = night; surf.uLamp.value = night || (this.tod !== 'midday' ? 0.12 : 0); u.uPad.value = night * 0.75;
@@ -266,12 +325,21 @@ export class View {
     u.uCloudDrift.value.set(this.time * drift * 0.8, this.time * drift * 0.5);
 
     // exposure: open up at night, stop down in space and in front of a big fire
-    const E = LIGHT[this.tod];
+    const E = this.look;
     const alt = Math.max(s.alt, 0), space = smoothstep(9000, 45000, alt);
-    let exp = lerp(E.exp, night ? 6.5 : 0.34, space);
+    let exp = lerp(E.exp, night ? 6.5 : this.extreme ? 0.30 : 0.34, space);
     exp *= night ? lerp(1, 0.42, clamp(pw, 0, 1)) : 1;
     if (gone) exp *= lerp(1, 0.7, clamp(this.burnT / 14, 0, 1) ** 4);
     P.exposure += (exp - P.exposure) * Math.min(1, dt * 2.2 + (this.time < 0.5 ? 1 : 0));
+
+    // air and steam
+    P.sunAt(s.pos, a1); { const top = Math.max(a1.x, a1.y, a1.z, 1e-6), k = this.extreme && !night ? (this.tod === 'midday' ? 0.95 : 0.35) : 0; P.whiteBalance.set(lerp(1, a1.y / Math.max(a1.x, top * 0.05), k), 1, lerp(1, a1.y / Math.max(a1.z, top * 0.05), k));
+      // wide-angle hull cameras run cool up high
+      if (this.extreme && !night) { const c = smoothstep(9000, 40000, s.alt); P.whiteBalance.multiply(a1.set(lerp(1, 0.80, c), lerp(1, 0.96, c), lerp(1, 1.34, c))); } }
+    u.uHaze.value = this.extreme ? lerp(3.1, 1.2, space) : 1;
+    u.uBank.value = this.extreme && booster && s.alt < 45000 ? 1 : 0;
+    this.steam.update(dt);
+    u.uSteamOn.value = this.extreme && this.steam.active && near < 25000 ? 1 : 0;
 
     // particles
     if (dt > 0) {

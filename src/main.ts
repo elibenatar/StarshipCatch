@@ -116,7 +116,7 @@ class Game {
 
   private quality() {
     this.pipe.setQuality(this.setup.quality);
-    this.view.setShadow(this.pipe.q.shadow);
+    this.view.setShadow(this.pipe.q.shadow); this.view.setExtreme(this.pipe.extreme); this.cams.dunes = this.pipe.extreme;
     this.pipe.dynScale = 1;
   }
 
@@ -130,7 +130,7 @@ class Game {
   toMenu() {
     this.ap = null; this.warp = 1;
     this.sim = Sim.parked(this.setup.scenario, this.setup.wind);
-    this.view.setTime(this.setup.tod); this.view.reset(this.sim); this.quality();
+    this.quality(); this.view.setTime(this.setup.tod); this.view.reset(this.sim);
     this.hud.visible = false;
     const best = store.get<Record<string, number>>('best', {});
     document.querySelectorAll<HTMLElement>('[data-best]').forEach((e) => { const b = best[e.dataset.best!]; e.textContent = b ? `Best score ${b}.` : ''; });
@@ -167,7 +167,7 @@ class Game {
         break;
       }
       case 'restart': this.begin(this.demo, true); break;
-      case 'camera': this.cams.next(); this.pipe.cutHistory(); this.hud.callout(`${this.cams.name} camera`); break;
+      case 'camera': this.cams.next(this.sim); this.pipe.cutHistory(); this.hud.callout(`${this.cams.name} camera`); break;
       case 'recentre': this.cams.recentre(); break;
       case 'hud': this.hud.visible = !this.hud.visible; this.hud.update(this.sim, 0, 0, this.pipe.camera, this.cams.pos, 1, null); break;
       case 'warp': {
@@ -212,7 +212,7 @@ class Game {
     this.pipe.render(this.cams.pos, this.view.origin, this.view.time);
     if (this.state === 'fly' || this.state === 'pause') this.hud.update(s, dt, this.cams.viewAz, this.pipe.camera, this.cams.pos, this.warp, this.ap?.status ?? null);
     else $('hud').classList.add('off');
-    this.sound.update(this.state === 'menu' ? null : s, this.cams.pos.distanceTo(s.pos), this.cams.name === 'Onboard', this.state === 'pause');
+    this.sound.update(this.state === 'menu' ? null : s, this.cams.pos.distanceTo(s.pos), this.cams.name === 'Onboard' || this.cams.name === 'Flap', this.state === 'pause');
     this.adapt(real);
   }
 

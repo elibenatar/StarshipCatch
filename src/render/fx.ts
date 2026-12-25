@@ -4,6 +4,13 @@ import {
 } from 'three';
 import type { EngineDef } from '../sim/specs.ts';
 
+/** Switch a material between the standard and Extreme versions of its shader. */
+function toggle(m: ShaderMaterial, on: boolean) {
+  if (on === 'EXTREME' in m.defines) return;
+  if (on) m.defines.EXTREME = 1; else delete m.defines.EXTREME;
+  m.needsUpdate = true;
+}
+
 const VOL_VERT = /* glsl */ `
 out vec3 vL; out vec3 vW;
 uniform mat4 uToLocal;
@@ -31,12 +38,22 @@ bool span(vec3 rd, out float t0, out float t1) {
   return t1 > t0;
 }
 float n3(vec3 p) { return textureLod(tNoise3, p, 0.0).r; }
+#ifdef EXTREME
+uniform sampler2D tSt, tStD; uniform float uSteamOn;
+// what is left of an effect that begins a distance t away, behind the pad steam
+float veil(float t) {
+  if (uSteamOn < 0.5) return 1.0;
+  vec2 u = gl_FragCoord.xy / uRes; float d = textureLod(tStD, u, 0.0).r * 1000.0, a = textureLod(tSt, u, 0.0).a;
+  return 1.0 - a * smoothstep(-12.0, 12.0, t - d);
+}
+#endif
 `;
 
 const PLUME_FRAG = (n: number) => /* glsl */ `
 ${VOL_HEAD}
 uniform float uE[${n}];
 uniform vec3 uRing[3];       // radius, count, first index
+uniform float uAfter; // unburnt methane flickering below the engines after shutdown
 uniform float uVac, uWrap, uPower, uRc, uSeed, uNear;
 float engine(int k, vec2 q, float s, out float lvl) {
   vec3 r = uRing[k];
@@ -58,10 +75,51 @@ void main() {
   float spread = mix(0.055, 0.72, uVac * uVac) + uWrap * 0.16;
   float len = mix(46.0, 120.0, uVac) * (0.45 + 0.55 * uPower) / (1.0 + uWrap * 1.6);
   float V = 95.0;
+  float tIn = -1.0;
   for (int i = 0; i < uSteps; i++, t += dt) {
     vec3 p = uCamL + rd * t; float s = -p.y; vec2 q = p.xz; float rr = length(q);
     vec3 em = vec3(0.0); float ab = 0.0;
-    if (s > 0.0) {
+#ifdef EXTREME
+    float dense = 1.0 - smoothstep(0.10, 0.34, uVac); // how much of the sea-level look applies
+    if (s > 0.0 && dense > 0.0) {
+      // separate, glassy violet streams with bright shock cells, fraying into pink wisps
+      float Lj = mix(44.0, 78.0, uPower) / (1.0 + uWrap * 0.9);
+      float w1 = n3(vec3(q / 11.0, (s - uTime * 120.0) / 30.0)), w2 = n3(vec3(q.yx / 3.1 + 0.4, (s - uTime * 150.0) / 9.0)), w3 = n3(vec3(q / 1.3, (s - uTime * 170.0) / 4.2));
+      vec2 sway = (vec2(n3(vec3(0.2, 0.7, (s - uTime * 95.0) / 52.0)), n3(vec3(0.8, 0.1, (s - uTime * 95.0) / 47.0))) - 0.55) * smoothstep(12.0, 70.0, s) * 5.0;
+      for (int k = 0; k < 3; k++) {
+        if (uRing[k].y < 1.0) continue;
+        float lv, d = engine(k, q + sway, s, lv);
+        if (lv < 0.03) continue;
+        float rj = 0.60 + s * 0.013 + 0.0004 * s * s;
+        float edge = d + (w2 - 0.5) * (0.12 + s * 0.045) + (w3 - 0.5) * (0.05 + s * 0.016);
+        float body = smoothstep(rj * 1.12, rj * 0.5, edge);
+        float fray = smoothstep(Lj * (0.72 + 0.5 * w1) , Lj * 0.22, s + (w2 - 0.5) * s * 0.75);
+        float cell = 3.3 * sqrt(0.45 + 0.7 * lv), ph = fract(s / cell + 0.1) - 0.5;
+        float dia = exp(-ph * ph * 46.0) * exp(-d * d / (rj * rj) * 4.5) * exp(-s / 30.0);
+        float rim = smoothstep(rj * 0.45, rj * 0.95, edge) * body;
+        float a = smoothstep(4.0, Lj * 0.75, s);
+        vec3 c = mix(vec3(0.70, 0.62, 1.0), vec3(1.0, 0.52, 0.60), a);
+        c = mix(c, vec3(1.0, 0.44, 0.52), rim * 0.55);
+        float m = body * fray * (0.35 + 0.65 * lv) * dense;
+        em += c * m * (3.6 + 9.0 * exp(-s / 7.0)) + vec3(0.93, 0.90, 1.0) * dia * fray * lv * dense * 30.0;
+        ab += m * 0.34;
+      }
+      // a thin pink breath of entrained air around the bundle
+      float R = uRc + 0.5 + s * 0.05, h = exp(-pow(rr / R, 2.0) * 1.8) * smoothstep(0.35, 0.8, w1) * smoothstep(Lj * 1.05, Lj * 0.2, s) * uPower * dense;
+      em += vec3(1.0, 0.46, 0.44) * h * 0.55; ab += h * 0.035;
+    }
+    if (uAfter > 0.01 && s > -1.5 && s < 26.0) {
+      // lazy orange tongues of leftover propellant
+      float a1 = n3(vec3(q / 3.4 + 0.2, (s - uTime * 11.0) / 6.0)), a2 = n3(vec3(q.yx / 1.3, (s - uTime * 15.0) / 2.6));
+      vec2 lean = (vec2(n3(vec3(0.3, 0.1, uTime * 0.21 + s * 0.02)), n3(vec3(0.9, 0.5, uTime * 0.17 + s * 0.02))) - 0.55) * s * 0.7;
+      float fl = exp(-dot(q + lean, q + lean) / 5.5) * smoothstep(0.50, 0.72, a1 * 0.6 + a2 * 0.4 + 0.10 * uAfter) * smoothstep(-1.5, 1.0, s) * smoothstep(26.0 * uAfter, 3.0, s + a1 * 7.0) * uAfter;
+      em += mix(vec3(1.0, 0.26, 0.06), vec3(1.0, 0.62, 0.24), a2) * fl * 26.0; ab += fl * 0.7;
+    }
+    float old = 1.0 - dense;
+#else
+    const float old = 1.0;
+#endif
+    if (s > 0.0 && old > 0.01) {
       float R = uRc + s * spread;
       float w1 = n3(vec3(q / 13.0, (s - uTime * V) / 34.0)), w2 = n3(vec3(q.yx / 4.6 + 0.3, (s - uTime * V * 1.25) / 13.0));
       float turb = w1 * 0.65 + w2 * 0.35;
@@ -74,14 +132,15 @@ void main() {
       vec3 near = vec3(0.70, 0.46, 0.92);
       vec3 cAir = mix(near, hot, smoothstep(1.0, 9.0, s));
       vec3 cVac = mix(vec3(0.92, 0.80, 0.86), vec3(0.30, 0.44, 0.92), smoothstep(0.02, 0.55, nd + s / 190.0));
-      em += mix(cAir * 9.0 * (1.0 + 2.2 / uRc), cVac * 1.3, uVac) * dens;
-      ab += dens * mix(0.13, 0.006, uVac);
+      em += mix(cAir * 9.0 * (1.0 + 2.2 / uRc), cVac * 1.3, uVac) * dens * old;
+      ab += dens * mix(0.13, 0.006, uVac) * old;
       // separate jets close to the nozzles, with shock diamonds at sea level
       if (s < 34.0) {
         for (int k = 0; k < 3; k++) {
           if (uRing[k].y < 1.0) continue;
           float lv, d = engine(k, q, s, lv);
           if (lv < 0.03) continue;
+          lv *= old;
           float rj = 0.52 + s * mix(0.030, 0.42, uVac);
           float cell = 3.1 * sqrt(0.5 + lv);
           float ph = fract(s / cell + 0.12) - 0.5;
@@ -101,11 +160,15 @@ void main() {
       float d = sh * smoothstep(0.42, 0.75, n + 0.12 * uWrap) * uWrap * uPower;
       em += mix(vec3(1.0, 0.34, 0.10), vec3(1.0, 0.70, 0.42), d) * d * 6.5; ab += d * 0.14;
     }
+    if (tIn < 0.0 && ab > 0.004) tIn = t;
     float a = exp(-ab * dt);
     L += T * em * dt * 0.36; T *= a;
     if (T < 0.02) break;
   }
   L *= uNear;
+#ifdef EXTREME
+  float vl = veil(tIn < 0.0 ? t0 : tIn); L *= vl; T = 1.0 - (1.0 - T) * vl;
+#endif
   oCol = vec4(L, 1.0 - T);
 }`;
 
@@ -126,25 +189,29 @@ export class Plume {
       uniforms: {
         ...shared, uToLocal: { value: this.inv }, uCamL: { value: new Vector3() }, uCamW: { value: new Vector3() }, uBoxA: { value: new Vector3() }, uBoxB: { value: new Vector3() }, uSteps: { value: 40 },
         uE: { value: new Array(defs.length).fill(0) }, uRing: { value: [0, 1, 2].map((k) => new Vector3(radius[k], count[k], first[k])) },
-        uVac: { value: 0 }, uWrap: { value: 0 }, uPower: { value: 0 }, uRc: { value: 2 }, uSeed: { value: seed }, uNear: { value: 1 },
+        uVac: { value: 0 }, uWrap: { value: 0 }, uPower: { value: 0 }, uRc: { value: 2 }, uSeed: { value: seed }, uNear: { value: 1 }, uAfter: { value: 0 },
       },
     });
     this.mesh = new Mesh(new BoxGeometry(1, 1, 1), this.m);
     this.mesh.frustumCulled = false; this.mesh.renderOrder = 2;
   }
 
+  setExtreme(on: boolean) { toggle(this.m, on); }
+  /** Leftover flame after shutdown, 0..1. */
+  after = 0;
+
   /** base: engine exit plane relative to the scene origin; q: attitude including gimbal. */
   update(levels: number[], base: Vector3, q: Quaternion, cam: Vector3, pressure: number, wrap: number, steps: number, gain = 1) {
     const u = this.m.uniforms;
     let sum = 0, rc = 1.5;
     levels.forEach((l, i) => { sum += l; if (l > 0.1) rc = Math.max(rc, [1.7, 3.1, 4.7][this.defs[i].ring]); });
-    this.mesh.visible = sum > 0.02;
+    this.mesh.visible = sum > 0.02 || this.after > 0.01;
     if (!this.mesh.visible) return;
     levels.forEach((l, i) => { u.uE.value[i] = l; });
     const on = levels.filter((l) => l > 0.05).length || 1;
     const vac = Math.min(1, Math.max(0, -Math.log10(Math.max(pressure, 0.01) / 101325) / 4.2));
     const power = Math.min(1, sum / on) * (on >= 13 ? 1 : on >= 3 ? 0.8 : 0.62);
-    u.uVac.value = vac; u.uWrap.value = wrap; u.uPower.value = power; u.uRc.value = rc; u.uSteps.value = steps; u.uNear.value = gain;
+    u.uAfter.value = this.after; u.uVac.value = vac; u.uWrap.value = wrap; u.uPower.value = power; u.uRc.value = rc; u.uSteps.value = steps; u.uNear.value = gain;
     const L = (vac > 0.3 ? 210 : 130) * (rc / 3.1) ** 0.4, W = Math.max(rc + L * (0.06 + 0.72 * vac * vac) * 1.15 + 5, wrap > 0 ? 20 + 22 * wrap : 0), H = wrap > 0.01 ? 45 : 0.5;
     u.uBoxA.value.set(-W, -L, -W); u.uBoxB.value.set(W, H, W);
     this.q.copy(q);
@@ -176,6 +243,23 @@ void main() {
     vec3 p = uCamL + rd * t;
     float r = length(p.xz), hr = hull(p.y);
     float face = dot(p.xz / max(r, 0.01), fp.xz);
+#ifdef EXTREME
+    // a hot sheet pressed against the belly, spilling past its edges and fading out through violet
+    vec2 qe = vec2(r - hull(clamp(p.y, 0.0, 51.5)), max(-p.y, p.y - 52.0));
+    float od2 = length(max(qe, vec2(0.0))) + min(max(qe.x, qe.y), 0.0);
+    float fl1 = n3(vec3(p.x / 13.0, p.y / 15.0 + uTime * 0.6, (p.z + uTime * 26.0) / 20.0)), fl2 = n3(vec3(p.x / 4.0, p.y / 5.0, (p.z + uTime * 44.0) / 7.0));
+    float ax = smoothstep(-7.0, 3.0, p.y) * smoothstep(60.0, 48.0, p.y);
+    float front = smoothstep(0.42, 0.86, face), wide = smoothstep(0.18, 0.85, face);
+    float o2 = max(od2, 0.0), k1 = exp(-pow(o2 / 0.85, 1.3)) * front, k2 = exp(-o2 / 4.6) * front, k3 = exp(-o2 / 12.5) * wide * smoothstep(0.6, 3.0, o2);
+    vec3 e2 = vec3(1.0, 0.86, 0.80) * k1 * 2.0 + vec3(1.0, 0.20, 0.40) * k2 * (0.8 + 0.5 * fl1) * 0.36 + vec3(0.60, 0.20, 0.85) * k3 * (0.7 + 0.6 * fl1) * 0.030;
+    // the sheet tears off the skirt and trails as a ribbon
+    float bk = max(-dot(p, fp), 0.0), ry = p.y + 1.5 + bk * (drift + 0.32);
+    float rib = exp(-pow(ry / (1.0 + bk * 0.05), 2.0)) * exp(-pow(dot(p, lat) / (3.4 + bk * 0.04), 4.0)) * exp(-bk / 17.0) * smoothstep(-3.0, 2.0, bk + 3.0 * front) * (0.6 + 0.8 * fl2);
+    e2 += vec3(1.0, 0.36, 0.46) * rib * 0.8;
+    float h3 = uHot * uHot * step(-0.35, od2);
+    L += e2 * ax * h3 * dt * 0.62; od += (k1 * 0.05 + k2 * 0.003) * ax * h3 * dt;
+    continue;
+#endif
     float yend = smoothstep(-2.5, 1.0, p.y) * smoothstep(54.0, 50.0, p.y);
     float o = r - hr;
     // shock layer hugging the windward side
@@ -206,11 +290,12 @@ export class Plasma {
     this.m = new ShaderMaterial({
       glslVersion: GLSL3, vertexShader: VOL_VERT, fragmentShader: PLASMA_FRAG, side: BackSide, depthTest: false, depthWrite: false,
       transparent: true, blending: CustomBlending, blendSrc: OneFactor, blendDst: OneMinusSrcAlphaFactor,
-      uniforms: { ...shared, uToLocal: { value: this.inv }, uCamL: { value: new Vector3() }, uCamW: { value: new Vector3() }, uBoxA: { value: new Vector3(-16, -28, -52) }, uBoxB: { value: new Vector3(16, 80, 9) }, uSteps: { value: 40 }, uFlow: { value: new Vector3(0, 0, 1) }, uHot: { value: 0 } },
+      uniforms: { ...shared, uToLocal: { value: this.inv }, uCamL: { value: new Vector3() }, uCamW: { value: new Vector3() }, uBoxA: { value: new Vector3(-30, -28, -52) }, uBoxB: { value: new Vector3(30, 80, 34) }, uSteps: { value: 40 }, uFlow: { value: new Vector3(0, 0, 1) }, uHot: { value: 0 } },
     });
-    this.mesh = new Mesh(new BoxGeometry(32, 108, 61), this.m);
+    this.mesh = new Mesh(new BoxGeometry(60, 108, 86), this.m);
     this.mesh.frustumCulled = false; this.mesh.visible = false; this.mesh.renderOrder = 1;
   }
+  setExtreme(on: boolean) { toggle(this.m, on); }
   update(hot: number, base: Vector3, q: Quaternion, flowBody: Vector3, cam: Vector3, steps: number) {
     this.mesh.visible = hot > 0.06;
     if (!this.mesh.visible) return;
@@ -218,7 +303,7 @@ export class Plasma {
     u.uHot.value = Math.min(hot, 1.1); u.uFlow.value.copy(flowBody); u.uSteps.value = Math.round(steps * 1.3);
     this.tr.compose(base, q, this.one); this.inv.copy(this.tr).invert();
     u.uCamL.value.copy(cam).applyMatrix4(this.inv); u.uCamW.value.copy(cam);
-    this.mesh.quaternion.copy(q); this.mesh.position.set(0, 26, -21.5).applyQuaternion(q).add(base);
+    this.mesh.quaternion.copy(q); this.mesh.position.set(0, 26, -9).applyQuaternion(q).add(base);
     this.mesh.updateMatrixWorld();
   }
 }
@@ -239,6 +324,9 @@ precision highp float; precision highp sampler3D;
 in vec2 vQ; in vec4 vC; in vec4 vM; in float vD; in vec3 vR; out vec4 oCol;
 uniform sampler2D tDepth; uniform sampler3D tNoise3; uniform vec2 uRes, uNF; uniform float uTime;
 uniform vec3 uSunC, uAmbC, uSunD, uFireRel, uFireC;
+#ifdef EXTREME
+uniform sampler2D tSt, tStD; uniform float uSteamOn;
+#endif
 void main() {
   float r = length(vQ); if (r > 1.0) discard;
   float z = textureLod(tDepth, gl_FragCoord.xy / uRes, 0.0).r;
@@ -248,6 +336,9 @@ void main() {
   float n = textureLod(tNoise3, vec3(vQ * 0.32 + vM.w * 7.0, vM.w * 3.0 + uTime * 0.03), 0.0).r;
   float n2 = textureLod(tNoise3, vec3(vQ * 0.8 + vM.w * 3.0, vM.w * 5.0 - uTime * 0.05), 0.0).g;
   float a = smoothstep(1.0, 0.15, r + (0.62 - n) * 1.1 + (0.5 - n2) * 0.35) * vC.a * soft;
+#ifdef EXTREME
+  if (uSteamOn > 0.5) { vec2 su = gl_FragCoord.xy / uRes; a *= 1.0 - textureLod(tSt, su, 0.0).a * smoothstep(-10.0, 10.0, vD - textureLod(tStD, su, 0.0).r * 1000.0); }
+#endif
   if (a < 0.002) discard;
   float front = sqrt(max(1.0 - r * r, 0.0));
   float lit = 0.5 + 0.5 * dot(normalize(vR + 1e-4), uSunD);
@@ -291,6 +382,7 @@ export class Particles {
     this.mesh = new Mesh(this.g, this.m);
     this.mesh.frustumCulled = false; this.mesh.renderOrder = 3;
   }
+  setExtreme(on: boolean) { toggle(this.m, on); }
   clear() { this.d.fill(0); }
   emit(p: Puff) {
     const S = Particles.S, o = this.next * S, d = this.d;

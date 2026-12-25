@@ -1,19 +1,21 @@
 import {
-  AdditiveBlending, CubeCamera, DepthTexture, FloatType, GLSL3, HalfFloatType, LinearFilter, LinearMipmapLinearFilter, Mesh, NearestFilter, NoBlending,
+  AdditiveBlending, CubeCamera, CustomBlending, DepthTexture, FloatType, GLSL3, HalfFloatType, LinearFilter, LinearMipmapLinearFilter, Mesh, NearestFilter, NoBlending, OneFactor, OneMinusSrcAlphaFactor,
   NoToneMapping, OrthographicCamera, PerspectiveCamera, PlaneGeometry, PMREMGenerator, RGBAFormat, Scene, ShaderMaterial, SphereGeometry, BackSide,
   Texture, Vector2, Vector3, Vector4, WebGLCubeRenderTarget, WebGLRenderer, WebGLRenderTarget, Matrix4, LinearSRGBColorSpace, PCFShadowMap,
   type IUniform,
 } from 'three';
 import { buildLuts, transmittance, type Luts } from './luts.ts';
 import { GROUND, SKY_COMMON, SKY_MAIN } from './sky.glsl.ts';
+import { STEAM_GLSL, STEAM_MIN, STEAM_SIZE } from './steam.ts';
 import { altitude, clamp, upAt } from '../sim/world.ts';
 
-export type Quality = 'low' | 'medium' | 'high' | 'ultra';
+export type Quality = 'low' | 'medium' | 'high' | 'ultra' | 'extreme';
 export const QUALITY: Record<Quality, { scale: number; msaa: number; air: number; cloud: number; cloudScale: number; shadow: number; plume: number; particles: number }> = {
   low: { scale: 0.7, msaa: 2, air: 10, cloud: 16, cloudScale: 0.33, shadow: 1024, plume: 20, particles: 900 },
   medium: { scale: 0.85, msaa: 4, air: 14, cloud: 26, cloudScale: 0.4, shadow: 2048, plume: 30, particles: 1600 },
   high: { scale: 1, msaa: 4, air: 18, cloud: 40, cloudScale: 0.5, shadow: 4096, plume: 44, particles: 2600 },
   ultra: { scale: 1.25, msaa: 4, air: 28, cloud: 64, cloudScale: 0.6, shadow: 4096, plume: 64, particles: 4000 },
+  extreme: { scale: 1.25, msaa: 8, air: 32, cloud: 96, cloudScale: 0.6, shadow: 8192, plume: 90, particles: 4000 },
 };
 
 const TRI_VERT = /* glsl */ `
@@ -40,10 +42,44 @@ vec3 marchLight(vec3 p, float h) {
   vec3 e = vec3(exp(-od) * 0.72 + exp(-od * 0.22) * 0.24 + exp(-od * 0.05) * 0.04);
   return e;
 }
+void bank(vec3 rd, float muUp) {
+#ifdef EXTREME
+  if (uBank <= 0.0) return;
+  vec3 c = vec3(-420.0 + uCloudDrift.x * 0.5, 520.0, -260.0 + uCloudDrift.y * 0.5), S = vec3(1150.0, 430.0, 900.0);
+  vec3 o = (uCam - c) / S, d = rd / S;
+  float A = dot(d, d), B = dot(o, d), C = dot(o, o) - 1.0, D = B * B - A * C;
+  if (D <= 0.0) return;
+  float t0 = max((-B - sqrt(D)) / A, 0.0), t1 = (-B + sqrt(D)) / A, g = groundHit(muUp);
+  if (g > 0.0) t1 = min(t1, g);
+  if (t1 <= t0) return;
+  const int N = 34; float dt = (t1 - t0) / float(N), t = t0 + dt * fract(ign(gl_FragCoord.xy + 17.0) + uFrame * 0.61803399);
+  float T = 1.0, wd = 0.0, ws = 0.0; vec3 L = vec3(0.0);
+  float mu = dot(uUp, uSun), ph = mix(hg(dot(rd, uSun), 0.6), hg(dot(rd, uSun), -0.15), 0.5) + 0.03;
+  vec3 sun = uSunE * transTo(500.0, mu), amb = uSunE * (multiAt(500.0, mu) * 4.6 + transTo(500.0, mu) * vec3(0.02, 0.034, 0.058)) / PI;
+  for (int i = 0; i < N; i++, t += dt) {
+    vec3 p = uCam + rd * t; float h = p.y, b = bankDensity(p, h);
+    if (b < 1e-6) continue;
+    float od = 0.0; for (int j = 1; j < 5; j++) od += bankDensity(p + uSun * float(j * j) * 34.0, h + uSun.y * float(j * j) * 34.0) * float(2 * j - 1) * 34.0;
+    vec3 S1 = sun * (exp(-od) * 0.7 + exp(-od * 0.25) * 0.3) * ph * 4.6 + amb * 0.95;
+    float at = exp(-b * dt); L += T * S1 * vec3(1.0, 0.955, 0.885) * (1.0 - at);
+    float w = T * (1.0 - at); wd += t * w; ws += w; T *= at;
+  }
+  if (ws <= 0.0) return;
+  // the bank sits below the cloud deck: in front of it from the ground, behind from above
+  float dist = wd / ws, a = 1.0 - T;
+  if (oCol.a < 0.001 || dist < oDist.x * 1000.0) oCol = vec4(L + oCol.rgb * T, 1.0 - (1.0 - oCol.a) * T); else oCol = vec4(oCol.rgb + L * (1.0 - oCol.a), 1.0 - (1.0 - oCol.a) * T);
+  oDist.x = oDist.x < 20.0 ? mix(oDist.x, dist / 1000.0, a) : dist / 1000.0;
+#endif
+}
+void deck(vec3 rd, float muUp);
 void main() {
   vec3 rd = viewRay(vUv);
   float muUp = dot(rd, uUp);
   oCol = vec4(0.0); oDist = vec4(20.0, 0.0, 0.0, 1.0);
+  deck(rd, muUp);
+  bank(rd, muUp);
+}
+void deck(vec3 rd, float muUp) {
   vec2 a = shell(muUp, C_BOT), b = shell(muUp, C_TOP);
   float g = groundHit(muUp);
   float t0, t1;
@@ -86,6 +122,53 @@ void main() {
   if (ws > 0.0) oDist.x = wd / ws / 1000.0;
 }`;
 
+const STEAM_FRAG = /* glsl */ `
+${SKY_COMMON}${STEAM_GLSL}${RAY}
+in vec2 vUv;
+layout(location = 0) out vec4 oCol;
+layout(location = 1) out vec4 oDist;
+uniform sampler2D tDepth; uniform vec2 uNF;
+void main() {
+  oCol = vec4(0.0); oDist = vec4(20.0, 20.0, 0.0, 1.0);
+  vec3 rd = viewRay(vUv);
+  float z = textureLod(tDepth, vUv, 0.0).r;
+  float scene = z >= 1.0 ? 1e6 : uNF.x * uNF.y / (uNF.y - z * (uNF.y - uNF.x)) / max(dot(rd, uFwd), 0.05);
+  float g = groundHit(dot(rd, uUp)); if (g > 0.0) scene = min(scene, g);
+  oDist.g = min(scene, 20000.0) / 1000.0;
+  vec3 i = 1.0 / rd, a = (uSMin - uCam) * i, b = (uSMin + uSSize - uCam) * i, lo = min(a, b), hi = max(a, b);
+  float t0 = max(max(lo.x, lo.y), max(lo.z, 0.0)), t1 = min(min(hi.x, min(hi.y, hi.z)), scene);
+  if (t1 <= t0) return;
+  float jit = fract(ign(gl_FragCoord.xy) + uFrame * 0.61803399);
+  float t = t0 + 5.0 * jit, T = 1.0, wd = 0.0, ws = 0.0; vec3 L = vec3(0.0);
+  float mu = max(uSun.y, 0.0), c = dot(rd, uSun);
+  float ph = mix(hg(c, 0.55), 0.0796, 0.55);
+  vec3 sun = uSunE * transTo(60.0, uSun.y), sky = uSunE * (multiAt(60.0, uSun.y) * 5.4 + transTo(60.0, uSun.y) * vec3(0.022, 0.040, 0.075)) / PI;
+  vec3 bounce = (sun * mu * 0.22 + sky) * vec3(0.30, 0.27, 0.22);
+  vec3 pad = vec3(1.0, 0.86, 0.66) * uNight * 0.55;
+  for (int k = 0; k < 170; k++) {
+    if (t > t1 || T < 0.015) break;
+    vec3 p = uCam + rd * t;
+    float bs = steamBase(p);
+    float far = max(1.0, t * 0.0021);
+    if (bs < 0.02) { t += 6.0 * far; continue; }
+    float d = steamDens(p, far < 2.6 ? 1.0 : 0.0), dt = 2.1 * far;
+    if (d > 0.0005) {
+      // near shadowing from the detailed field gives the cauliflower its relief, the grid gives the bulk
+      float od = steamDens(p + uSun * 3.5, 0.0) * 6.0 + steamDens(p + uSun * 10.0, 0.0) * 11.0;
+      for (int j = 0; j < 5; j++) od += steamBase(p + uSun * (22.0 + float(j) * 17.0)) * 17.0 * 0.065;
+      float lit = exp(-od * 1.0) * 0.66 + exp(-od * 0.22) * 0.25 + exp(-od * 0.05) * 0.09;
+      float above = steamBase(p + vec3(0.0, 16.0, 0.0)) * 0.6 + steamBase(p + vec3(0.0, 40.0, 0.0)) * 0.4;
+      vec3 S = sun * lit * (ph * 4.3) + sky * mix(0.88, 0.26, above) + bounce * 0.7 * exp(-max(p.y, 0.0) / 60.0) + pad;
+      vec3 fl = uFirePos - p; S += uFireCol * vec3(1.0, 0.72, 0.62) * 0.05 / (dot(fl, fl) + 260.0);
+      float at = exp(-d * dt * 1.25), w = T * (1.0 - at);
+      L += w * S * 0.97; wd += t * w; ws += w; T *= at;
+    }
+    t += dt;
+  }
+  oCol = vec4(L, 1.0 - T);
+  if (ws > 0.0) oDist.r = wd / ws / 1000.0;
+}`;
+
 const CLOUD_RESOLVE = /* glsl */ `
 precision highp float;
 ${RAY}
@@ -113,11 +196,11 @@ void main() {
   vec4 e = (mx - mn) * 0.35;
   vec4 hist = clamp(textureLod(tHist, h, 0.0), mn - e, mx + e);
   oCol = mix(mix(c, mean, 0.5), hist, ok);
-  oDist = vec4(d, 0.0, 0.0, 1.0);
+  oDist = vec4(d, textureLod(tRawD, vUv, 0.0).g, 0.0, 1.0);
 }`;
 
 const COMPOSITE = /* glsl */ `
-${SKY_COMMON}${GROUND}${SKY_MAIN}${RAY}
+${SKY_COMMON}${STEAM_GLSL}${GROUND}${SKY_MAIN}${RAY}
 in vec2 vUv;
 out vec4 oCol;
 uniform sampler2D tMesh, tDepth, tCloud, tCloudD;
@@ -137,6 +220,15 @@ void main() {
     vec3 T = vec3(1.0);
     vec3 L = marchAir(rd, muUp, tg > 0.0 ? tg : 1e9, uSteps, jit, cloud, tc, T);
     vec3 bg = tg > 0.0 ? (cloud.a < 0.985 ? shadeGround(rd, tg, g, gx, gy, false) : vec3(0.0)) : stars(rd) + sunDisc(rd);
+#ifdef EXTREME
+    // ice cloud, seen from below against the sky or from above against the ground
+    vec2 ci = shell(muUp, 9000.0); float tci = uAlt < 9000.0 ? (tg > 0.0 ? -1.0 : ci.y) : ci.x;
+    if (tci > 0.0 && tci < 400000.0) {
+      float ca = cirrus((uCam + rd * tci).xz) * (1.0 - smoothstep(150000.0, 400000.0, tci));
+      float cm = dot(uUp, uSun); vec3 cl = uSunE * (transTo(9000.0, cm) * (hg(dot(rd, uSun), 0.7) * 1.4 + 0.10) + multiAt(9000.0, cm) * 1.6);
+      bg = mix(bg, cl, ca);
+    }
+#endif
     col = L + T * bg;
   }
   if (mesh.a > 0.002) {
@@ -145,13 +237,39 @@ void main() {
     float tm = vz / max(dot(rd, uFwd), 0.05);
     vec3 T = vec3(1.0), L = vec3(0.0);
     if (tm > 60.0 && z < 1.0) L = marchAir(rd, muUp, tm, 6, 0.5, tc < tm ? cloud : vec4(0.0), tc, T);
+#ifdef EXTREME
+    // flying through cloud: the vehicle itself fades into the murk
+    if (uAlt > C_BOT - 200.0 && uAlt < C_TOP + 200.0) {
+      float cd = 0.0; for (int i = 0; i < 3; i++) { float tt = tm * (float(i) + 0.5) / 3.0; cd += cloudDensity(uCam + rd * tt, heightAt(muUp, tt), 0.0) / 3.0; }
+      float ft = exp(-cd * tm * 0.55); vec3 fc = cloud.a > 0.05 ? cloud.rgb / cloud.a : uSunE * 0.06; T *= ft; L = L * ft + fc * (1.0 - ft);
+    }
+#endif
     col = col * (1.0 - mesh.a) + mesh.rgb * T + L * mesh.a;
   }
   oCol = vec4(min(col, vec3(6000.0)), 1.0);
 }`;
 
+/** Lays the reduced-size steam over the finished frame, respecting the edges of whatever it passes behind. */
+const STEAM_OVER = /* glsl */ `
+${SKY_COMMON}${RAY}
+in vec2 vUv; out vec4 oCol;
+uniform sampler2D tDepth, tSt, tStD; uniform vec2 uNF, uStPx;
+void main() {
+  vec3 rd = viewRay(vUv);
+  float z = textureLod(tDepth, vUv, 0.0).r, sd = z >= 1.0 ? 1e6 : uNF.x * uNF.y / (uNF.y - z * (uNF.y - uNF.x)) / max(dot(rd, uFwd), 0.05);
+  float tg = groundHit(dot(rd, uUp)); if (tg > 0.0) sd = min(sd, tg);
+  sd = min(sd, 20000.0) / 1000.0;
+  vec2 q = vUv / uStPx - 0.5, b = floor(q), f = q - b; vec4 st = vec4(0.0); float sw = 0.0;
+  for (int j = 0; j < 4; j++) {
+    vec2 o = vec2(j & 1, j >> 1), u = (b + o + 0.5) * uStPx;
+    float w = mix(1.0 - f.x, f.x, o.x) * mix(1.0 - f.y, f.y, o.y) / (0.004 + abs(textureLod(tStD, u, 0.0).g - sd) / max(sd, 0.02));
+    st += textureLod(tSt, u, 0.0) * w; sw += w;
+  }
+  oCol = st / max(sw, 1e-5);
+}`;
+
 const ENV_FRAG = /* glsl */ `
-${SKY_COMMON}${GROUND}${SKY_MAIN}
+${SKY_COMMON}${STEAM_GLSL}${GROUND}${SKY_MAIN}
 in vec3 vDir;
 out vec4 oCol;
 void main() {
@@ -196,6 +314,7 @@ const FINAL = /* glsl */ `
 precision highp float;
 in vec2 vUv; out vec4 oCol;
 uniform sampler2D tHdr, tBloom;
+uniform vec3 uWB;
 uniform float uExposure, uTime, uAspect, uGlare, uGrain, uHeat;
 uniform vec3 uSunScr; // xy screen, z visible amount
 uniform vec3 uSunTint;
@@ -213,6 +332,17 @@ vec3 agx(vec3 c) {
   c = pow(max(c, vec3(0.0)), vec3(1.32));
   c = mix(vec3(l), c, 1.3);
   return clamp(B * c, 0.0, 1.0);
+}
+vec3 punch(vec3 c) {
+  // contrast about middle grey, then a film shoulder that keeps strong blues blue
+  float l = dot(c, vec3(0.2126, 0.7152, 0.0722));
+  c = max(mix(vec3(l), c, 1.16), vec3(0.0));
+  c = 0.18 * pow(c / 0.18, vec3(1.10));
+  vec3 a = (c * (2.51 * c + 0.03)) / (c * (2.43 * c + 0.59) + 0.14);
+  float L = dot(c, vec3(0.2126, 0.7152, 0.0722)), tL = (L * (2.51 * L + 0.03)) / (L * (2.43 * L + 0.59) + 0.14);
+  vec3 h = c * (tL / max(L, 1e-5));
+  c = clamp(mix(min(h, vec3(1.0)), a, 0.72), 0.0, 1.0);
+  return mix(c * 12.92, 1.055 * pow(c, vec3(1.0 / 2.4)) - 0.055, step(0.0031308, c));
 }
 float n1(vec2 p) { return fract(sin(dot(p, vec2(12.9898, 78.233))) * 43758.5453); }
 void main() {
@@ -237,7 +367,11 @@ void main() {
   c *= uExposure;
   vec2 e = uv - 0.5;
   c *= 1.0 - dot(e, e) * 0.55;
+#ifdef EXTREME
+  c = punch(c * uWB * 0.62);
+#else
   c = agx(c);
+#endif
   c += (n1(gl_FragCoord.xy + fract(uTime) * 91.7) - 0.5) * uGrain;
   oCol = vec4(c, 1.0);
 }`;
@@ -255,6 +389,8 @@ export class Pipeline {
   quality: Quality;
   q: (typeof QUALITY)[Quality];
   exposure = 0.4;
+  /** Channel gains for Extreme, so sunlit white reads as white on a clear afternoon. */
+  readonly whiteBalance = new Vector3(1, 1, 1);
   dynScale = 1;
   readonly sun = new Vector3(0, 1, 0);
   sunIntensity = 21;
@@ -262,8 +398,11 @@ export class Pipeline {
   private w = 0; private h = 0;
   private mesh!: WebGLRenderTarget; private hdr!: WebGLRenderTarget;
   private raw!: WebGLRenderTarget; private hist: WebGLRenderTarget[] = [];
+  private sraw: WebGLRenderTarget | null = null; private shist: WebGLRenderTarget[] = [];
+  private readonly envMat: ShaderMaterial;
+  private base = './';
   private bloom: WebGLRenderTarget[] = [];
-  private readonly mats: Record<'cloud' | 'resolve' | 'comp' | 'down' | 'up' | 'final', ShaderMaterial>;
+  private readonly mats: Record<'cloud' | 'steam' | 'over' | 'resolve' | 'comp' | 'down' | 'up' | 'final', ShaderMaterial>;
   private readonly quad: Mesh;
   private readonly quadScene = new Scene();
   private readonly ortho = new OrthographicCamera(-1, 1, 1, -1, 0, 1);
@@ -295,58 +434,92 @@ export class Pipeline {
       tTrans: { value: this.luts.trans }, tMulti: { value: this.luts.multi }, tNoise: { value: this.luts.noise2 }, tNoise3: { value: this.luts.noise3 },
       uSun: { value: this.sun }, uSunE: { value: v() }, uCam: { value: v() }, uUp: { value: new Vector3(0, 1, 0) }, uAlt: { value: 100 },
       uTime: { value: 0 }, uNight: { value: 0 }, uCover: { value: 0.5 }, uCloudDrift: { value: new Vector2() },
-      uFirePos: { value: v() }, uFireCol: { value: v() }, uFrame: { value: 0 }, uPad: { value: 0 },
+      uFirePos: { value: v() }, uFireCol: { value: v() }, uFrame: { value: 0 }, uPad: { value: 0 }, uHaze: { value: 1 }, uBank: { value: 0 },
+      tSteam: { value: null }, uSMin: { value: STEAM_MIN }, uSSize: { value: STEAM_SIZE }, uSteamOn: { value: 0 }, tXA: { value: blank },
       tL0: { value: blank }, tL1: { value: blank }, tL2: { value: blank }, tM0: { value: blank }, tM1: { value: blank }, tM2: { value: blank },
       uRight: { value: v() }, uUpV: { value: v() }, uFwd: { value: v() }, uTan: { value: new Vector2(1, 1) },
     };
     this.fxu = {
       tDepth: { value: null }, uRes: { value: new Vector2() }, uNF: { value: new Vector2() }, uTime: this.u.uTime, uFrame: this.u.uFrame,
-      tNoise3: this.u.tNoise3, tNoise: this.u.tNoise, uFwdV: this.u.uFwd,
+      tNoise3: this.u.tNoise3, tNoise: this.u.tNoise, uFwdV: this.u.uFwd, tSt: { value: null }, tStD: { value: null }, uSteamOn: this.u.uSteamOn,
     };
     const mk = (fragmentShader: string, uniforms: Record<string, IUniform>) => new ShaderMaterial({
       vertexShader: TRI_VERT, fragmentShader, uniforms, glslVersion: GLSL3, depthTest: false, depthWrite: false, blending: NoBlending,
     });
     this.mats = {
       cloud: mk(CLOUD_FRAG, { ...this.u, uSteps: { value: 40 } }),
+      steam: mk(STEAM_FRAG, { ...this.u, tDepth: { value: null }, uNF: this.fxu.uNF }),
+      over: mk(STEAM_OVER, { ...this.u, tDepth: { value: null }, tSt: { value: null }, tStD: { value: null }, uStPx: { value: new Vector2() }, uNF: this.fxu.uNF }),
       resolve: mk(CLOUD_RESOLVE, { ...this.u, tRaw: { value: null }, tRawD: { value: null }, tHist: { value: null }, tHistD: { value: null }, uPrevVP: { value: new Matrix4() }, uCamDelta: { value: v() }, uBlend: { value: 0.9 }, uPx: { value: new Vector2() } }),
       comp: mk(COMPOSITE, { ...this.u, tMesh: { value: null }, tDepth: { value: null }, tCloud: { value: null }, tCloudD: { value: null }, uNF: this.fxu.uNF, uSteps: { value: 18 } }),
       down: mk(DOWN, { tSrc: { value: null }, uPx: { value: new Vector2() }, uFirst: { value: 0 } }),
       up: mk(UP, { tSrc: { value: null }, uPx: { value: new Vector2() }, uGain: { value: 1 } }),
-      final: mk(FINAL, { tHdr: { value: null }, tBloom: { value: null }, uExposure: { value: 0.4 }, uTime: this.u.uTime, uAspect: { value: 1 }, uGlare: { value: 1 }, uGrain: { value: 0.018 }, uHeat: { value: 0 }, uSunScr: { value: v() }, uSunTint: { value: v() } }),
+      final: mk(FINAL, { tHdr: { value: null }, tBloom: { value: null }, uExposure: { value: 0.4 }, uTime: this.u.uTime, uAspect: { value: 1 }, uGlare: { value: 1 }, uGrain: { value: 0.018 }, uHeat: { value: 0 }, uWB: { value: this.whiteBalance }, uSunScr: { value: v() }, uSunTint: { value: v() } }),
     };
     this.mats.up.blending = AdditiveBlending;
+    Object.assign(this.mats.over, { blending: CustomBlending, blendSrc: OneFactor, blendDst: OneMinusSrcAlphaFactor, transparent: true });
     this.quad = new Mesh(new PlaneGeometry(2, 2), this.mats.final);
     this.quad.frustumCulled = false;
     this.quadScene.add(this.quad);
 
-    this.cube = new WebGLCubeRenderTarget(64, { type: HalfFloatType, format: RGBAFormat, generateMipmaps: true, minFilter: LinearMipmapLinearFilter });
+    this.cube = new WebGLCubeRenderTarget(quality === 'low' ? 64 : 128, { type: HalfFloatType, format: RGBAFormat, generateMipmaps: true, minFilter: LinearMipmapLinearFilter });
     this.cubeCam = new CubeCamera(0.1, 10, this.cube);
-    const sky = new Mesh(new SphereGeometry(5, 24, 12), new ShaderMaterial({
+    this.envMat = new ShaderMaterial({
       vertexShader: 'out vec3 vDir; void main() { vDir = position; gl_Position = projectionMatrix * modelViewMatrix * vec4(position, 1.0); }',
       fragmentShader: ENV_FRAG, uniforms: { ...this.u }, glslVersion: GLSL3, side: BackSide, depthWrite: false,
-    }));
-    this.envScene.add(sky);
+    });
+    this.envScene.add(new Mesh(new SphereGeometry(5, 24, 12), this.envMat));
+    this.setDefines();
     this.pmrem = new PMREMGenerator(r);
     this.scene.matrixWorldAutoUpdate = true;
   }
 
-  async loadTerrain(base: string, onProgress: (f: number) => void) {
-    const names: [string, string][] = [['tL0', 'l0'], ['tL1', 'l1'], ['tL2', 'l2'], ['tM0', 'l0_mask'], ['tM1', 'l1_mask'], ['tM2', 'l2_mask']];
-    let done = 0;
-    await Promise.all(names.map(async ([k, n]) => {
-      const r = await fetch(`${base}terrain/${n}.jpg`);
-      if (!r.ok) throw new Error(`Terrain ${n}: ${r.status}`);
-      // decoded off the main thread, first row north, matching the shader's z-south coordinate
-      const t = new Texture(await createImageBitmap(await r.blob(), { premultiplyAlpha: 'none', colorSpaceConversion: 'none' }) as unknown as HTMLImageElement);
-      t.flipY = false; t.needsUpdate = true;
-      t.anisotropy = 16; t.generateMipmaps = true; t.minFilter = LinearMipmapLinearFilter;
-      this.u[k].value = t;
-      this.renderer.initTexture(t);
-      onProgress(++done / names.length);
-    }));
+  get extreme() { return this.quality === 'extreme'; }
+  private setDefines() {
+    for (const m of [this.mats.cloud, this.mats.comp, this.mats.final, this.mats.steam, this.envMat]) {
+      if (this.extreme === 'EXTREME' in m.defines) continue;
+      if (this.extreme) m.defines.EXTREME = 1; else delete m.defines.EXTREME;
+      m.needsUpdate = true;
+    }
   }
 
-  setQuality(q: Quality) { this.quality = q; this.q = QUALITY[q]; this.w = 0; this.resize(); }
+  private readonly tiles: Record<string, Texture> = {};
+  private async tile(n: string) {
+    if (this.tiles[n]) return;
+    const r = await fetch(`${this.base}terrain/${n}.jpg`);
+    if (!r.ok) throw new Error(`Terrain ${n}: ${r.status}`);
+    // decoded off the main thread, first row north, matching the shader's z-south coordinate
+    const t = new Texture(await createImageBitmap(await r.blob(), { premultiplyAlpha: 'none', colorSpaceConversion: 'none' }) as unknown as HTMLImageElement);
+    t.flipY = false; t.needsUpdate = true;
+    t.anisotropy = 16; t.generateMipmaps = true; t.minFilter = LinearMipmapLinearFilter;
+    this.renderer.initTexture(t);
+    this.tiles[n] = t;
+  }
+  /** Extreme uses a winter pass near the pad, with wetness and vegetation maps, fetched only when chosen. */
+  private bindTiles() {
+    const t = this.tiles, x = this.extreme && t.x0 && t.x0_mask && t.x0_aux, u = this.u;
+    for (const [k, n] of [['tL0', x ? 'x0' : 'l0'], ['tM0', x ? 'x0_mask' : 'l0_mask'], ['tL1', 'l1'], ['tM1', 'l1_mask'], ['tL2', 'l2'], ['tM2', 'l2_mask'], ['tXA', 'x0_aux']]) if (t[n]) u[k].value = t[n];
+  }
+  private async loadExtra() {
+    try { await Promise.all(['x0', 'x0_mask', 'x0_aux'].map((n) => this.tile(n))); this.bindTiles(); } catch (e) { console.error(e); }
+  }
+
+  async loadTerrain(base: string, onProgress: (f: number) => void) {
+    this.base = base;
+    const names = ['l0', 'l1', 'l2', 'l0_mask', 'l1_mask', 'l2_mask'];
+    let done = 0;
+    await Promise.all(names.map(async (n) => { await this.tile(n); onProgress(++done / names.length); }));
+    this.bindTiles();
+    if (this.extreme) await this.loadExtra();
+  }
+
+  setQuality(q: Quality) {
+    this.quality = q; this.q = QUALITY[q];
+    this.setDefines();
+    this.bindTiles();
+    if (this.extreme) void this.loadExtra();
+    this.w = 0; this.envAt = -1e9; this.resize();
+  }
 
   resize() {
     const c = this.renderer.domElement;
@@ -359,7 +532,7 @@ export class Pipeline {
     if (c.width !== cw || c.height !== ch) this.renderer.setSize(cw, ch, false);
     if (w === this.w && h === this.h) return;
     this.w = w; this.h = h;
-    for (const t of [this.mesh, this.hdr, this.raw, ...this.hist, ...this.bloom]) { t?.depthTexture?.dispose(); t?.dispose(); }
+    for (const t of [this.mesh, this.hdr, this.raw, ...this.hist, this.sraw, ...this.shist, ...this.bloom]) { t?.depthTexture?.dispose(); t?.dispose(); }
     const o = { type: HalfFloatType, format: RGBAFormat, minFilter: LinearFilter, magFilter: LinearFilter, depthBuffer: false } as const;
     const depth = new DepthTexture(w, h, FloatType);
     depth.minFilter = depth.magFilter = NearestFilter;
@@ -368,6 +541,8 @@ export class Pipeline {
     const kw = Math.max(2, Math.round(w * this.q.cloudScale)), kh = Math.max(2, Math.round(h * this.q.cloudScale));
     this.raw = new WebGLRenderTarget(kw, kh, { ...o, count: 2 });
     this.hist = [0, 1].map(() => new WebGLRenderTarget(kw, kh, { ...o, count: 2 }));
+    const aux = this.extreme ? [0, 1, 2].map(() => new WebGLRenderTarget(kw, kh, { ...o, count: 2 })) : [];
+    this.sraw = aux[0] ?? null; this.shist = aux.slice(1);
     this.bloom = [];
     let bw = w, bh = h;
     for (let i = 0; i < 7 && bw > 8 && bh > 8; i++) { bw = Math.max(2, bw >> 1); bh = Math.max(2, bh >> 1); this.bloom.push(new WebGLRenderTarget(bw, bh, o)); }
@@ -427,21 +602,36 @@ export class Pipeline {
     // clouds: noisy half-resolution march, then temporal resolve
     this.mats.cloud.uniforms.uSteps.value = this.q.cloud;
     this.pass(this.mats.cloud, this.raw);
-    const [prev, cur] = this.frame & 1 ? [this.hist[0], this.hist[1]] : [this.hist[1], this.hist[0]];
     const ru = this.mats.resolve.uniforms;
-    ru.tRaw.value = this.raw.textures[0]; ru.tRawD.value = this.raw.textures[1];
-    ru.tHist.value = prev.textures[0]; ru.tHistD.value = prev.textures[1];
     ru.uPrevVP.value.copy(this.prevVP);
     ru.uCamDelta.value.copy(cam).sub(this.prevCam);
-    ru.uBlend.value = this.reset ? 0 : 0.9;
     ru.uPx.value.set(1 / this.raw.width, 1 / this.raw.height);
-    this.pass(this.mats.resolve, cur);
+    const resolve = (raw: WebGLRenderTarget, hist: WebGLRenderTarget[], blend: number) => {
+      const [prev, now] = this.frame & 1 ? [hist[0], hist[1]] : [hist[1], hist[0]];
+      ru.tRaw.value = raw.textures[0]; ru.tRawD.value = raw.textures[1];
+      ru.tHist.value = prev.textures[0]; ru.tHistD.value = prev.textures[1];
+      ru.uBlend.value = this.reset ? 0 : blend;
+      this.pass(this.mats.resolve, now);
+      return now;
+    };
+    const cur = resolve(this.raw, this.hist, 0.9);
+    const steamy = this.extreme && this.sraw && u.uSteamOn.value > 0.5;
+    if (steamy) {
+      this.mats.steam.uniforms.tDepth.value = this.mesh.depthTexture;
+      this.pass(this.mats.steam, this.sraw);
+      const st = resolve(this.sraw!, this.shist, 0.82);
+      const c = this.mats.over.uniforms;
+      c.tDepth.value = this.mesh.depthTexture;
+      c.tSt.value = this.fxu.tSt.value = st.textures[0]; c.tStD.value = this.fxu.tStD.value = st.textures[1];
+      c.uStPx.value.set(1 / st.width, 1 / st.height);
+    }
 
     const cu = this.mats.comp.uniforms;
     cu.tMesh.value = this.mesh.texture; cu.tDepth.value = this.mesh.depthTexture;
     cu.tCloud.value = cur.textures[0]; cu.tCloudD.value = cur.textures[1];
     cu.uSteps.value = this.q.air;
     this.pass(this.mats.comp, this.hdr);
+    if (steamy) this.pass(this.mats.over, this.hdr);
 
     r.setRenderTarget(this.hdr);
     r.render(this.fx, camera);

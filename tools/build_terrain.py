@@ -136,7 +136,26 @@ def sea_fill(rgb, water, tint=(0.016, 0.043, 0.058)):
     return rgb
 
 
+# A winter pass with the flats flooded and the marsh green, for the Extreme setting
+S2X = "https://sentinel-cogs.s3.us-west-2.amazonaws.com/sentinel-s2-l2a-cogs/14/R/PP/2026/12/S2B_14RPP_20261221_0_L2A/"
+
+
+def extreme(out):
+    b, n = box_at(0, 0, 10240), 2048
+    r, g, bl, nir, swir = [warp(S2X + f"{x}.tif", b, n, [1], Resampling.cubic)[2][0].astype(np.float32) / 10000.0
+                           for x in ("B04", "B03", "B02", "B08", "B11")]
+    ndwi = (g - nir) / np.maximum(g + nir, 1e-3)
+    wet = (g - swir) / np.maximum(g + swir, 1e-3)  # short-wave infrared is absorbed by any film of water
+    ndvi = (nir - r) / np.maximum(nir + r, 1e-3)
+    _, city = landcover(b, n, 1)
+    save(out, "x0", np.stack([r, g, bl]), np.clip(ndwi / 0.18, 0, 1), city, 90)
+    aux = np.stack([np.clip(wet * 0.5 + 0.5, 0, 1), np.clip(ndvi / 0.7, 0, 1), np.zeros_like(wet)], -1)
+    Image.fromarray((aux * 255 + 0.5).astype(np.uint8)).save(f"{out}/x0_aux.jpg", quality=88, subsampling=0, optimize=True)
+
+
 def main(out, levels):
+    if levels == "x":
+        return extreme(out)
     os.makedirs(out, exist_ok=True)
     # L0: 20 km around the pad, native 10 m, one clear pass so the current pads are visible
     b, n = box_at(0, 0, 10240), 2048

@@ -1,4 +1,4 @@
-import { BufferGeometry, Color, Group, InstancedBufferAttribute, InstancedMesh, Matrix4, Mesh, Quaternion, Vector3, type Material } from 'three';
+import { BufferGeometry, CanvasTexture, Color, CylinderGeometry, DoubleSide, Float32BufferAttribute, Group, InstancedBufferAttribute, InstancedMesh, Matrix4, Mesh, MeshStandardMaterial, Quaternion, SphereGeometry, Vector3, type Material } from 'three';
 import { Builder, lathe, plate, type P3 } from './geo.ts';
 import { bellMat, boosterSteel, finMat, flapMat, shipHull, structure } from './materials.ts';
 import { BOOSTER, SHIP, type EngineDef } from '../sim/specs.ts';
@@ -15,8 +15,9 @@ function bell(rExit: number, len: number, rThroat: number): BufferGeometry {
     const t = i / n;
     pts.push([rExit - (rExit - rThroat) * Math.pow(t, 2.1), -len + len * t]);
   }
-  pts.push([rThroat * 1.5, len * 0.12], [rThroat * 1.9, len * 0.3], [rThroat * 1.9, len * 0.62], [0.01, len * 0.66]);
-  return lathe(pts, 28, 0.8);
+  const k = rExit > 1 ? 0.62 : 1; // powerhead: chamber, pumps, a collar
+  pts.push([rThroat * 1.7, len * 0.04], [0.34, len * 0.10], [0.36, len * 0.34 * k], [0.47, len * 0.38 * k], [0.47, len * 0.56 * k], [0.33, len * 0.62 * k], [0.33, len * 0.9 * k], [0.01, len * 0.94 * k]);
+  return lathe(pts, 24, 0.8);
 }
 
 class EngineSet {
@@ -59,8 +60,8 @@ class EngineSet {
 
 /** One waffle fin lying flat (airflow along y), rooted at the origin and reaching along +x. */
 function gridFin(): BufferGeometry {
-  const L = 7.4, W = 6.3, H = 0.72, t = 0.05;
-  const half = (x: number) => (W / 2) * (x < 1.4 ? 0.62 + (0.38 * x) / 1.4 : x > L - 1.5 ? 1 - 0.26 * ((x - L + 1.5) / 1.5) ** 2 : 1);
+  const L = 4.5, W = 4.3, H = 0.62, t = 0.05;
+  const half = (x: number) => (W / 2) * (x < 0.9 ? 0.6 + (0.4 * x) / 0.9 : x > L - 0.9 ? 1 - 0.3 * ((x - L + 0.9) / 0.9) : 1);
   const b = new Builder();
   const blade = (x0: number, z0: number, x1: number, z1: number, th: number, h = H) => {
     const cx = (x0 + x1) / 2, cz = (z0 + z1) / 2, l = Math.hypot(x1 - x0, z1 - z0);
@@ -75,7 +76,7 @@ function gridFin(): BufferGeometry {
   blade(0.5, -half(0.5), 0.5, half(0.5), 0.22, H + 0.25);
   blade(L, -half(L), L, half(L), 0.13, H + 0.12);
   // diagonal lattice clipped to the outline
-  const cell = 1.05;
+  const cell = 0.78;
   const inside = (x: number, z: number) => x > 0.5 && x < L && Math.abs(z) < half(x);
   for (const s of [-1, 1]) for (let k = -14; k < 24; k++) {
     let start: [number, number] | null = null, last: [number, number] = [0, 0];
@@ -99,56 +100,68 @@ export interface VehicleModel {
 
 export function buildBooster(): VehicleModel {
   const root = new Group();
-  const steel = boosterSteel(), dark = structure(new Color(0.12, 0.12, 0.125), 0.6, 0.7), frame = structure(new Color(0.48, 0.47, 0.46), 0.42, 0.95);
+  const steel = boosterSteel(), dark = structure(new Color(0.05, 0.05, 0.055), 0.6, 0.6), frame = structure(new Color(0.62, 0.62, 0.62), 0.4, 0.9), white = structure(new Color(0.72, 0.73, 0.74), 0.55, 0.3);
   const R = BOOSTER.radius;
-  // tank wall with domes visible through the hot-stage truss
-  root.add(mesh(lathe([[R - 0.35, 0.02], [R + 0.02, 0.05], [R, 1.2], [R, 67.6], [R - 0.12, 67.75]], 128), steel));
-  root.add(mesh(lathe([[R - 0.12, 67.7], [4.1, 68.5], [3.2, 69.35], [2.0, 69.95], [0.8, 70.2], [0.01, 70.25]], 96, 0.9), steel));
-  // aft closeout behind the engines
-  root.add(mesh(lathe([[R - 0.35, 0.02], [R - 0.42, 0.9], [0.01, 1.05]], 64), dark));
+  // tank wall, forward dome visible through the hot-stage truss
+  root.add(mesh(lathe([[R - 0.3, 5.5], [R, 5.55], [R, 68.2], [R - 0.12, 68.35]], 160), steel));
+  root.add(mesh(lathe([[R - 0.12, 68.3], [4.1, 68.9], [3.2, 69.65], [2.0, 70.2], [0.8, 70.45], [0.01, 70.5]], 96, 0.9), steel));
+  // thrust section: a pale collar bristling with fittings, then the engines hang below it in the open
+  root.add(mesh(lathe([[R - 0.75, 3.3], [R - 0.12, 3.5], [R - 0.1, 4.25], [R + 0.12, 4.35], [R + 0.12, 4.95], [R - 0.08, 5.05], [R - 0.08, 5.6]], 128, 0.5), white));
+  root.add(mesh(lathe([[R - 0.75, 3.32], [R - 1.2, 3.1], [0.01, 3.2]], 64), dark));
+  const sk = new Builder(), sw = new Builder();
+  for (let i = 0; i < 40; i++) {
+    const a = (i / 40) * Math.PI * 2, s = Math.sin(a), c = Math.cos(a);
+    sk.box((R + 0.1) * s, 4.65, (R + 0.1) * c, 0.34, 0.5, 0.3, a);
+    if (i % 2) sk.tube([(R - 0.1) * s, 4.3, (R - 0.1) * c], [(R - 0.35) * s, 2.5, (R - 0.35) * c], 0.11, 6);
+    else sw.box((R + 0.02) * s, 3.85, (R + 0.02) * c, 0.4, 0.55, 0.22, a);
+  }
+  // blast shields between the outer engines
+  for (let i = 0; i < 20; i++) { const a = ((i + 0.5) / 20) * Math.PI * 2; sk.box(4.05 * Math.sin(a), 2.35, 4.05 * Math.cos(a), 0.5, 1.9, 0.7, a); }
+  sk.add(new CylinderGeometry(4.35, 4.2, 0.5, 64, 1, true), new Matrix4().makeTranslation(0, 3.05, 0));
+  for (let i = 0; i < 8; i++) { const a = 0.2 + (i / 8) * Math.PI * 2; sw.tube([(R + 0.1) * Math.sin(a), 5.0, (R + 0.1) * Math.cos(a)], [(R + 0.28) * Math.sin(a + 0.1), 6.7, (R + 0.28) * Math.cos(a + 0.1)], 0.16, 7); }
+  root.add(mesh(sk.build(), dark), mesh(sw.build(), white));
 
-  // integrated hot-stage ring: open truss
-  const hs = new Builder(), n = 28;
+  // integrated hot-stage ring: open zigzag truss under a tubular rim
+  const hs = new Builder(), hk = new Builder(), n = 24;
   for (let i = 0; i < n; i++) {
     const a = (i / n) * Math.PI * 2, c = ((i + 0.5) / n) * Math.PI * 2, d = ((i + 1) / n) * Math.PI * 2, r = R - 0.16;
     const at = (x: number, y: number): P3 => [r * Math.sin(x), y, r * Math.cos(x)];
-    hs.beam(at(a, 67.6), at(c, 71.7), 0.17, 0.24);
-    hs.beam(at(d, 67.6), at(c, 71.7), 0.17, 0.24);
+    hs.beam(at(a, 68.5), at(c, 71.7), 0.2, 0.26); hs.beam(at(d, 68.5), at(c, 71.7), 0.2, 0.26);
+    hk.box((R + 0.02) * Math.sin(a), 67.9, (R + 0.02) * Math.cos(a), 0.32, 0.75, 0.16, a);
   }
-  root.add(mesh(hs.build(), frame));
-  root.add(mesh(lathe([[R - 0.34, 71.62], [R + 0.03, 71.62], [R + 0.03, 72.3], [R - 0.34, 72.3], [R - 0.34, 71.62]], 96), frame));
+  root.add(mesh(hs.build(), frame), mesh(hk.build(), dark));
+  root.add(mesh(lathe([[R - 0.3, 71.6], [R + 0.05, 71.6], [R + 0.05, 71.95], [R - 0.1, 72.3], [R - 0.3, 72.3], [R - 0.3, 71.6]], 128), frame));
 
-  // chines, raceway and vents
+  // four long chines low on the hull, blade-edged and tapering to a point
   const ch = new Builder();
   for (let i = 0; i < 4; i++) {
-    const a = Math.PI / 4 + (i * Math.PI) / 2;
-    const x = (R + 0.42) * Math.sin(a), z = (R + 0.42) * Math.cos(a);
-    ch.box(x, 9.6, z, 1.7, 15.2, 1.0, a);
-    ch.add(plate([[-0.85, 0], [0.85, 0], [0.45, 2.4], [-0.45, 2.4]], 0.7, (u, v, w) => {
-      const rr = R + 0.3 + w; return [rr * Math.sin(a) + u * Math.cos(a), 17.2 + v, rr * Math.cos(a) - u * Math.sin(a)];
-    }));
+    const a = Math.PI / 4 + (i * Math.PI) / 2, s = Math.sin(a), c = Math.cos(a);
+    const to = (u: number, v: number, o: number): P3 => [(R + o) * s + u * c, v, (R + o) * c - u * s];
+    for (const sd of [-1, 1]) ch.add(plate([[0, 5.8], [1, 5.8], [1, 23.2], [0, 27.4]], 0.06, (u, v, w) => { const k = u; return to(sd * (1.05 * (1 - k)) + w, v, 0.02 + 1.12 * k); }));
+    ch.add(plate([[-0.05, 5.8], [0.05, 5.8], [0.05, 23.2], [-0.05, 23.2]], 0.1, (u, v, w) => to(u, v, 1.12 + w)));
+    ch.add(plate([[-1.05, 0], [1.05, 0], [0, 1.12]], 0.05, (u, v, w) => to(u, 5.8 + w, v)));
   }
-  ch.box(1.1, 34, -(R + 0.12), 0.55, 64, 0.34);
-  ch.box(1.9, 34, -(R + 0.02), 0.28, 64, 0.26);
-  for (let i = 0; i < 10; i++) { const a = 0.35 + i * 0.63; ch.box((R + 0.1) * Math.sin(a), 44.5 + (i % 2) * 0.8, (R + 0.1) * Math.cos(a), 0.45, 0.6, 0.25, a); }
+  ch.box(1.1, 26, -(R + 0.08), 0.42, 41, 0.24);
+  for (let i = 0; i < 10; i++) { const a = 0.35 + i * 0.63; ch.box((R + 0.06) * Math.sin(a), 44.3 + (i % 2) * 0.8, (R + 0.06) * Math.cos(a), 0.4, 0.5, 0.16, a); }
+  for (const a of [0.35, 2.5, 4.4]) ch.tube([(R - 0.1) * Math.sin(a), 49.6, (R - 0.1) * Math.cos(a)], [(R + 0.22) * Math.sin(a), 49.6, (R + 0.22) * Math.cos(a)], 0.5, 18, 0.46, false);
   root.add(mesh(ch.build(), steel));
 
   // three grid fins in a T, with the catch lugs beneath the two that face the arms
-  const finG = gridFin(), fm = finMat();
+  const finG = gridFin(), fm = finMat(), fy = BOOSTER.catchY + 1.65;
   const fins = [Math.PI / 2, -Math.PI / 2, 0].map((a) => {
-    const hold = new Group(); hold.rotation.y = a - Math.PI / 2; hold.position.set(0, 61.6, 0);
-    const f = mesh(finG, fm); f.position.x = R + 0.55; hold.add(f); root.add(hold);
+    const hold = new Group(); hold.rotation.y = a - Math.PI / 2; hold.position.set(0, fy, 0);
+    const f = mesh(finG, fm); f.position.x = R + 0.35; hold.add(f); root.add(hold);
     return f;
   });
   const lug = new Builder();
   for (const s of [-1, 1]) {
-    lug.box(s * (R + 0.55), BOOSTER.catchY + 0.42, 0, 1.75, 0.8, 1.5);
-    lug.tube([s * (R + 0.2), BOOSTER.catchY + 0.42, 0], [s * (R + 0.3), BOOSTER.catchY + 3.0, 0], 1.0, 14, 0.7, false);
+    lug.box(s * (R + 0.55), BOOSTER.catchY + 0.42, 0, 1.75, 0.8, 1.3);
+    lug.tube([s * (R + 0.1), BOOSTER.catchY + 0.42, 0], [s * (R + 0.15), BOOSTER.catchY + 2.7, 0], 0.8, 14, 0.6, false);
   }
-  lug.tube([0, BOOSTER.catchY + 0.8, R - 0.1], [0, BOOSTER.catchY + 2.6, R + 0.2], 0.9, 14, 0.7, false);
-  root.add(mesh(lug.build(), frame));
+  lug.tube([0, BOOSTER.catchY + 0.6, R - 0.1], [0, BOOSTER.catchY + 2.4, R + 0.1], 0.75, 14, 0.6, false);
+  root.add(mesh(lug.build(), dark));
 
-  const engines = new EngineSet(BOOSTER.engines, 0.9);
+  const engines = new EngineSet(BOOSTER.engines, 1.75);
   root.add(engines.group);
 
   return {
@@ -162,6 +175,24 @@ export function buildBooster(): VehicleModel {
       fins[2].rotation.x = clamp(s.surf.z + s.surf.y * 0.6, -1, 1) * d;
     },
   };
+}
+
+/** Painted hull number, wrapped onto the steel. */
+function hullNumber(text: string, y: number, ang: number, h: number, r: number): Mesh {
+  const c = document.createElement('canvas'); c.width = 512; c.height = 256;
+  const x = c.getContext('2d')!; x.fillStyle = '#fff'; x.font = '700 230px "Barlow Semi Condensed", "Arial Narrow", sans-serif'; x.textAlign = 'center'; x.textBaseline = 'middle'; x.fillText(text, 256, 138);
+  // chipped by the ride up
+  x.globalCompositeOperation = 'destination-out';
+  for (let i = 0; i < 260; i++) { x.globalAlpha = 0.25 + ((i * 37) % 60) / 100; x.fillRect((i * 197) % 512, (i * 101) % 256, 1 + (i % 4), 1 + (i % 7)); }
+  const t = new CanvasTexture(c); t.anisotropy = 8;
+  const w = h * 2, seg = 12, pos: number[] = [], uv: number[] = [], nor: number[] = [], idx: number[] = [];
+  // reads along the hull with its top towards the flap, as it is painted
+  for (let i = 0; i <= seg; i++) for (const v of [0, 1]) { const a = ang + ((i / seg - 0.5) * h) / r; pos.push(r * Math.sin(a), y + (v - 0.5) * w, r * Math.cos(a)); nor.push(Math.sin(a), 0, Math.cos(a)); uv.push(1 - v, i / seg); }
+  for (let i = 0; i < seg; i++) { const k = i * 2; idx.push(k, k + 2, k + 1, k + 1, k + 2, k + 3); }
+  const g = new BufferGeometry();
+  g.setAttribute('position', new Float32BufferAttribute(pos, 3)); g.setAttribute('normal', new Float32BufferAttribute(nor, 3)); g.setAttribute('uv', new Float32BufferAttribute(uv, 2)); g.setIndex(idx);
+  const m = new Mesh(g, new MeshStandardMaterial({ map: t, alphaTest: 0.4, color: 0xd8dadd, roughness: 0.6, metalness: 0, side: DoubleSide }));
+  m.receiveShadow = true; return m;
 }
 
 /** Nose radius at height y: a tangent-ogive-like curve above the barrel. */
@@ -182,12 +213,19 @@ export function buildShip(): VehicleModel {
   // lift/catch lugs, payload door outline, vents
   const d = new Builder();
   for (const s of [-1, 1]) {
-    d.box(s * (R + 0.35), SHIP.catchY + 0.38, 0, 1.9, 0.75, 1.05);
-    d.tube([s * R, SHIP.catchY + 0.4, 0], [s * (R + 0.1), SHIP.catchY + 2.0, 0], 0.7, 12, 0.35, false);
+    d.tube([s * (R - 0.2), SHIP.catchY + 0.38, -0.25], [s * (R + 0.95), SHIP.catchY + 0.38, -0.25], 0.26, 16, 0.22, false);
   }
-  d.box(0, 34.2, -(R + 0.02), 7.6, 0.09, 0.12); d.box(0, 32.4, -(R + 0.02), 7.6, 0.09, 0.12);
+  // payload door seams, lifting points and antenna covers
+  for (const y of [32.4, 34.2]) for (let i = 0; i < 7; i++) { const a = Math.PI + (i - 3) * 0.27; d.box((R + 0.01) * Math.sin(a), y, (R + 0.01) * Math.cos(a), 1.22, 0.07, 0.05, a); }
+  for (let i = 0; i < 14; i++) { const a = Math.PI - 1.1 + (i % 5) * 0.55, y = 5 + i * 2.6; d.box((R + 0.05) * Math.sin(a), y, (R + 0.05) * Math.cos(a), 0.5, 0.36, 0.14, a); }
   d.box(-0.9, 17, -(R + 0.1), 0.4, 30, 0.24);
   root.add(mesh(d.build(), frame));
+  for (const s of [-1, 1]) root.add(hullNumber('S46', 12.6, s * (Math.PI / 2 + 0.42), 1.75, R + 0.015));
+
+  // tiled fairings that carry the airflow round the lugs
+  const fair = new Builder();
+  for (const s of [-1, 1]) fair.add(new SphereGeometry(1, 28, 16), new Matrix4().makeScale(0.42, 2.1, 0.7).setPosition(s * (R - 0.06), SHIP.catchY + 0.9, 0.15));
+  root.add(mesh(fair.build(), flapMat(true)));
 
   // flaps hinge along the hull; the group's y axis is the hinge line
   const mk = (poly: [number, number][], t: number) => mesh(plate(poly, t, (u, v, w) => [u, v, w * clamp(1.15 - u * 0.12, 0.35, 1)]), fm);
@@ -213,7 +251,7 @@ export function buildShip(): VehicleModel {
   }
   root.add(mesh(hinge.build(), fm));
 
-  const engines = new EngineSet(SHIP.engines, 2.6);
+  const engines = new EngineSet(SHIP.engines, 2.3);
   root.add(engines.group);
   let fold = 0;
   return {
