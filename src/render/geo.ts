@@ -89,6 +89,10 @@ export function plate(poly: [number, number][], t: number, map: (u: number, v: n
     push(map(...a, t / 2), map(...a, -t / 2), map(...b, -t / 2));
     push(map(...a, t / 2), map(...b, -t / 2), map(...b, t / 2));
   }
+  // a mirroring map turns the solid inside out; its signed volume tells, and swapping two corners puts it right
+  let vol = 0;
+  for (let i = 0; i < tri.length; i += 9) vol += tri[i] * (tri[i + 4] * tri[i + 8] - tri[i + 5] * tri[i + 7]) + tri[i + 1] * (tri[i + 5] * tri[i + 6] - tri[i + 3] * tri[i + 8]) + tri[i + 2] * (tri[i + 3] * tri[i + 7] - tri[i + 4] * tri[i + 6]);
+  if (vol < 0) for (let i = 0; i < tri.length; i += 9) for (let k = 3; k < 6; k++) [tri[i + k], tri[i + k + 3]] = [tri[i + k + 3], tri[i + k]];
   const g = new BufferGeometry();
   g.setAttribute('position', new BufferAttribute(new Float32Array(tri), 3));
   g.setAttribute('uv', new BufferAttribute(new Float32Array((tri.length / 3) * 2), 2));

@@ -1,4 +1,4 @@
-import { BufferGeometry, CanvasTexture, Color, CylinderGeometry, DoubleSide, Float32BufferAttribute, Group, InstancedBufferAttribute, InstancedMesh, Matrix4, Mesh, MeshStandardMaterial, Quaternion, SphereGeometry, Vector3, type Material } from 'three';
+import { BufferGeometry, CanvasTexture, Color, DoubleSide, Float32BufferAttribute, Group, InstancedBufferAttribute, InstancedMesh, Matrix4, Mesh, MeshStandardMaterial, Quaternion, SphereGeometry, Vector3, type Material } from 'three';
 import { Builder, lathe, plate, type P3 } from './geo.ts';
 import { bellMat, boosterSteel, finMat, flapMat, shipHull, structure } from './materials.ts';
 import { BOOSTER, SHIP, type EngineDef } from '../sim/specs.ts';
@@ -60,6 +60,11 @@ class EngineSet {
   }
 }
 
+/** Sooty paint for the engine bays: matt, so that it does not mirror the sky and pass for a hole. */
+const bay = () => structure(new Color(0.17, 0.155, 0.145), 0.9, 0.05);
+/** A shell hidden above an engine bay's roof. Its only job is to keep sunlight from creeping in at the roof's edge. */
+const lightPlug = (r: number, y0: number, y1: number) => lathe([[0.01, y1], [r, y1], [r, y0]], 64);
+
 /** One waffle fin lying flat (airflow along y), rooted at the origin and reaching along +x. */
 function gridFin(): BufferGeometry {
   const L = 4.5, W = 4.3, H = 0.62, t = 0.05;
@@ -106,21 +111,22 @@ export function buildBooster(): VehicleModel {
   const R = BOOSTER.radius;
   // tank wall, forward dome visible through the hot-stage truss
   root.add(mesh(lathe([[R - 0.3, 5.5], [R, 5.55], [R, 68.2], [R - 0.12, 68.35]], 160), steel));
-  root.add(mesh(lathe([[R - 0.12, 68.3], [4.1, 68.9], [3.2, 69.65], [2.0, 70.2], [0.8, 70.45], [0.01, 70.5]], 96, 0.9), steel));
+  root.add(mesh(lathe([[R - 0.12, 68.35], [4.1, 68.9], [3.2, 69.65], [2.0, 70.2], [0.8, 70.45], [0.01, 70.5]], 160, 0.9), steel));
   // thrust section: a pale collar bristling with fittings, then the engines hang below it in the open
   root.add(mesh(lathe([[R - 0.75, 3.3], [R - 0.12, 3.5], [R - 0.1, 4.25], [R + 0.12, 4.35], [R + 0.12, 4.95], [R - 0.08, 5.05], [R - 0.08, 5.6]], 128, 0.5), white));
-  root.add(mesh(lathe([[R - 0.75, 3.32], [R - 1.2, 3.1], [0.01, 3.2]], 64), dark));
+  // closing plate, listed from the centre out so that it faces down, towards the engines
+  root.add(mesh(new Builder().add(lathe([[0.01, 3.2], [R - 1.2, 3.1], [R - 0.75, 3.3]], 128)).add(lightPlug(R - 0.2, 3.55, 5.2)).build(), bay()));
   const sk = new Builder(), sw = new Builder();
   for (let i = 0; i < 40; i++) {
     const a = (i / 40) * Math.PI * 2, s = Math.sin(a), c = Math.cos(a);
     sk.box((R + 0.1) * s, 4.65, (R + 0.1) * c, 0.34, 0.5, 0.3, a);
-    if (i % 2) sk.tube([(R - 0.1) * s, 4.3, (R - 0.1) * c], [(R - 0.35) * s, 2.5, (R - 0.35) * c], 0.11, 6);
+    if (i % 2) sk.tube([(R - 0.1) * s, 4.3, (R - 0.1) * c], [(R - 0.35) * s, 2.5, (R - 0.35) * c], 0.11, 6, 0.11, false);
     else sw.box((R + 0.02) * s, 3.85, (R + 0.02) * c, 0.4, 0.55, 0.22, a);
   }
   // blast shields between the outer engines
   for (let i = 0; i < 20; i++) { const a = ((i + 0.5) / 20) * Math.PI * 2; sk.box(4.05 * Math.sin(a), 2.35, 4.05 * Math.cos(a), 0.5, 1.9, 0.7, a); }
-  sk.add(new CylinderGeometry(4.35, 4.2, 0.5, 64, 1, true), new Matrix4().makeTranslation(0, 3.05, 0));
-  for (let i = 0; i < 8; i++) { const a = 0.2 + (i / 8) * Math.PI * 2; sw.tube([(R + 0.1) * Math.sin(a), 5.0, (R + 0.1) * Math.cos(a)], [(R + 0.28) * Math.sin(a + 0.1), 6.7, (R + 0.28) * Math.cos(a + 0.1)], 0.16, 7); }
+  sk.add(lathe([[4.12, 3.35], [4.12, 2.8], [4.2, 2.8], [4.35, 3.3], [4.12, 3.35]], 64));
+  for (let i = 0; i < 8; i++) { const a = 0.2 + (i / 8) * Math.PI * 2; sw.tube([(R + 0.1) * Math.sin(a), 5.0, (R + 0.1) * Math.cos(a)], [(R + 0.28) * Math.sin(a + 0.1), 6.7, (R + 0.28) * Math.cos(a + 0.1)], 0.16, 7, 0.16, false); }
   root.add(mesh(sk.build(), dark), mesh(sw.build(), white));
 
   // integrated hot-stage ring: open zigzag truss under a tubular rim
@@ -205,12 +211,18 @@ const noseR = (y: number) => {
 
 export function buildShip(): VehicleModel {
   const root = new Group();
-  const hull = tag(shipHull(), 'ship'), dark = structure(new Color(0.12, 0.12, 0.125), 0.6, 0.7), fm = tag(flapMat(), 'flap'), frame = structure(new Color(0.45, 0.44, 0.43), 0.45, 0.95);
+  const hull = tag(shipHull(), 'ship'), fm = tag(flapMat(), 'flap'), frame = structure(new Color(0.45, 0.44, 0.43), 0.45, 0.95);
   const R = SHIP.radius;
   const prof: [number, number][] = [[R - 0.25, 0], [R, 0.04], [R, 37.6]];
   for (let i = 1; i <= 40; i++) { const y = 37.6 + (SHIP.length - 37.6) * Math.sin(((i / 40) * Math.PI) / 2); prof.push([Math.max(noseR(y), 0.01), y]); }
   root.add(mesh(lathe(prof, 160, 0.6), hull));
-  root.add(mesh(lathe([[R - 0.25, 0], [R - 0.3, 2.9], [0.01, 3.1]], 64), dark));
+  // the engine bay: its roof, then the inside of the skirt, listed from the centre out so that they face the engines
+  const eb = new Builder().add(lathe([[0.01, 3.1], [R - 0.3, 2.9], [R - 0.25, 0]], 160)).add(lightPlug(R - 0.3, 2.9, 4.6));
+  // spokes and a ring under the roof, and housings round the flap hinges
+  for (let i = 0; i < 12; i++) { const a = ((i + 0.5) / 12) * Math.PI * 2, s = Math.sin(a), c = Math.cos(a); eb.beam([1.75 * s, 2.98, 1.75 * c], [(R - 0.32) * s, 2.86, (R - 0.32) * c], 0.11, 0.2); }
+  eb.add(lathe([[1.68, 3.0], [1.68, 2.84], [1.84, 2.84], [1.84, 3.0]], 48));
+  for (const s of [-1, 1]) eb.tube([s * (R - 0.22), 0.86, 0.25], [s * (R - 0.22), 3.0, 0.25], 0.4, 14, 0.4, false);
+  root.add(mesh(eb.build(), bay()));
 
   // lift/catch lugs, payload door outline, vents
   const d = new Builder();
