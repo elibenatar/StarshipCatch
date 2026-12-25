@@ -380,7 +380,7 @@ export class View {
 
     // hull state: heat, scorching, and the direction the air is coming from
     surf.uChar.value = booster ? 0 : 0.12 + 0.88 * smoothstep(60e3, 40e3, s.alt);
-    surf.uPlasma.value = booster || gone ? 0 : clamp(s.heat, 0, 1) ** 2 * 0.7;
+    surf.uPlasma.value = booster || gone ? 0 : clamp(s.heat, 0, 1) ** 2 * (this.look.night ? 0.1 : 0.7);
     if (!booster) surf.uFlowB.value.copy(s.va).normalize().applyQuaternion(q2.copy(s.q).invert());
     surf.uFrost.value = booster ? 1 : 0;
 
@@ -413,7 +413,7 @@ export class View {
     // re-entry glow
     if (!booster && !gone) {
       const flow = new Vector3().copy(s.va).normalize().applyQuaternion(q2.copy(s.q).invert());
-      glow.update(Math.pow(clamp(s.heat, 0, 1.2), 0.8), base, s.q, flow, camRel, steps);
+      glow.update(Math.pow(clamp(s.heat, 0, 1.2), 0.8), base, s.q, flow, camRel, steps, night ? 0.14 : 1); // the camera is wide open at night
     } else glow.mesh.visible = false;
     surf.uTime.value = this.time;
     surf.uHeatV.value += (clamp(s.lit / 13, 0, 1) - surf.uHeatV.value) * Math.min(1, dt * 0.7);

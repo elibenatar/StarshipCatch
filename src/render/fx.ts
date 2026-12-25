@@ -228,7 +228,7 @@ export class Plume {
 const PLASMA_FRAG = /* glsl */ `
 ${VOL_HEAD}
 uniform vec3 uFlow;   // direction of travel, body axes
-uniform float uHot;
+uniform float uHot, uGain;
 float hull(float y) { float t = clamp((y - 37.6) / 14.5, 0.0, 1.0); return 4.5 * pow(max(1.0 - pow(t, 2.05), 0.0), 0.62); }
 void main() {
   vec3 rd = normalize(vL - uCamL), rdW = normalize(vW - uCamW);
@@ -250,15 +250,17 @@ void main() {
     float ax = smoothstep(-7.0, 3.0, p.y) * smoothstep(60.0, 48.0, p.y);
     float front = smoothstep(0.42, 0.86, face), wide = smoothstep(0.18, 0.85, face);
     float o2 = max(od2, 0.0), k1 = exp(-pow(o2 / 0.85, 1.3)) * front, k2 = exp(-o2 / 4.6) * front, k3 = exp(-o2 / 12.5) * wide * smoothstep(0.6, 3.0, o2);
+    float room = smoothstep(26.0, 3.0, o2); k2 *= room; k3 *= room; // gone before the box that bounds the march
     vec3 e2 = vec3(1.0, 0.86, 0.80) * k1 * 2.0 + vec3(1.0, 0.20, 0.40) * k2 * (0.8 + 0.5 * fl1) * 0.36 + vec3(0.60, 0.20, 0.85) * k3 * (0.7 + 0.6 * fl1) * 0.030;
     // the sheet tears off the skirt and trails as a ribbon
     float bk = max(-dot(p, fp), 0.0), ry = p.y + 1.5 + bk * (drift + 0.32);
-    float rib = exp(-pow(ry / (1.0 + bk * 0.05), 2.0)) * exp(-pow(dot(p, lat) / (3.4 + bk * 0.04), 4.0)) * exp(-bk / 17.0) * smoothstep(-3.0, 2.0, bk + 3.0 * front) * (0.6 + 0.8 * fl2);
+    float rib = exp(-pow(ry / (1.0 + bk * 0.05), 2.0)) * exp(-pow(dot(p, lat) / (3.4 + bk * 0.04), 4.0)) * exp(-bk / 17.0) * smoothstep(50.0, 28.0, bk) * smoothstep(-3.0, 2.0, bk + 3.0 * front) * (0.6 + 0.8 * fl2);
+    rib *= smoothstep(5.5, 1.5, dot(p, fp)); // it streams away from the ship, never out into the oncoming air
     e2 += vec3(1.0, 0.36, 0.46) * rib * 0.8;
     float h3 = uHot * uHot * step(-0.35, od2);
     L += e2 * ax * h3 * dt * 0.62; od += (k1 * 0.05 + k2 * 0.003) * ax * h3 * dt;
   }
-  oCol = vec4(L, 1.0 - exp(-od));
+  oCol = vec4(L * uGain, 1.0 - exp(-od));
 }`;
 
 /** Re-entry glow around the ship. */
@@ -270,16 +272,16 @@ export class Plasma {
     this.m = new ShaderMaterial({
       glslVersion: GLSL3, vertexShader: VOL_VERT, fragmentShader: PLASMA_FRAG, side: BackSide, depthTest: false, depthWrite: false,
       transparent: true, blending: CustomBlending, blendSrc: OneFactor, blendDst: OneMinusSrcAlphaFactor,
-      uniforms: { ...shared, uToLocal: { value: this.inv }, uCamL: { value: new Vector3() }, uCamW: { value: new Vector3() }, uBoxA: { value: new Vector3(-30, -28, -52) }, uBoxB: { value: new Vector3(30, 80, 34) }, uSteps: { value: 40 }, uFlow: { value: new Vector3(0, 0, 1) }, uHot: { value: 0 } },
+      uniforms: { ...shared, uToLocal: { value: this.inv }, uCamL: { value: new Vector3() }, uCamW: { value: new Vector3() }, uBoxA: { value: new Vector3(-30, -28, -52) }, uBoxB: { value: new Vector3(30, 80, 34) }, uSteps: { value: 40 }, uFlow: { value: new Vector3(0, 0, 1) }, uHot: { value: 0 }, uGain: { value: 1 } },
     });
     this.mesh = new Mesh(new BoxGeometry(60, 108, 86), this.m);
     this.mesh.frustumCulled = false; this.mesh.visible = false; this.mesh.renderOrder = 1;
   }
-  update(hot: number, base: Vector3, q: Quaternion, flowBody: Vector3, cam: Vector3, steps: number) {
+  update(hot: number, base: Vector3, q: Quaternion, flowBody: Vector3, cam: Vector3, steps: number, gain = 1) {
     this.mesh.visible = hot > 0.06;
     if (!this.mesh.visible) return;
     const u = this.m.uniforms;
-    u.uHot.value = Math.min(hot, 1.1); u.uFlow.value.copy(flowBody); u.uSteps.value = Math.max(56, Math.round(steps * 1.3));
+    u.uGain.value = gain; u.uHot.value = Math.min(hot, 1.1); u.uFlow.value.copy(flowBody); u.uSteps.value = Math.max(56, Math.round(steps * 1.3));
     this.tr.compose(base, q, this.one); this.inv.copy(this.tr).invert();
     u.uCamL.value.copy(cam).applyMatrix4(this.inv); u.uCamW.value.copy(cam);
     this.mesh.quaternion.copy(q); this.mesh.position.set(0, 26, -9).applyQuaternion(q).add(base);

@@ -176,7 +176,7 @@ export class UltraPlume extends Carried {
 
 const PLASMA = /* glsl */ `
 ${VOL_HEAD}
-uniform vec3 uFlow; uniform float uHot; uniform vec3 uSunL, uSunB;
+uniform vec3 uFlow; uniform float uHot, uGain; uniform vec3 uSunL, uSunB;
 float hull(float y) { float t = clamp((y - 37.6) / 14.5, 0.0, 1.0); return 4.5 * pow(max(1.0 - pow(t, 2.05), 0.0), 0.62); }
 void main() {
   vec3 rd = normalize(vL - uCamL), rdW = normalize(vW - uCamW);
@@ -200,6 +200,7 @@ void main() {
     float front = smoothstep(0.10, 0.80, face), wide = smoothstep(-0.12, 0.70, face), streak = 0.62 + 0.80 * smoothstep(0.35, 0.75, st1 * 0.5 + st2 * 0.5);
     // thin sheet: faint looked through, blinding looked along
     float k1 = exp(-pow(o2 / 0.55, 1.2)) * front, k2 = exp(-o2 / 2.6) * front, k3 = exp(-o2 / 8.5) * wide * smoothstep(0.3, 2.6, o2);
+    float room = smoothstep(24.0, 2.0, o2); k2 *= room; k3 *= room; // gone before the box that bounds the march
     // a sheet of glowing gas is seen edge-on at the limb and through its thinnest side face-on
     float graze = 1.0 - abs(dot(rd.xz, p.xz) / max(r, 0.01)), limb = mix(0.16, 1.0, graze * graze); k1 *= mix(0.55, 1.15, graze); k2 *= limb; k3 *= limb;
     float ends = 1.0 + 1.3 * smoothstep(41.0, 51.0, p.y) + 0.6 * smoothstep(5.0, 0.0, p.y);
@@ -208,20 +209,20 @@ void main() {
     float halo = exp(-o2 / 3.0) * smoothstep(-1.15, 0.1, face) * graze * graze * (0.4 + 1.0 * big); e += vec3(1.0, 0.36, 0.40) * halo * 0.095;
     // torn off the skirt and flap roots, drawn out down the wake and breaking up
     float bk = max(-dot(p, fp), 0.0), ry = p.y + 1.5 + bk * (drift + 0.32), n1 = n3(vec3(p.x / 5.0, p.y / 5.0, (p.z + uTime * 44.0) / 9.0)), n2 = n3(vec3(p.x / 1.7, p.y / 1.7, (p.z + uTime * 60.0) / 3.6));
-    float rib = exp(-pow(ry / (1.2 + bk * 0.10), 2.0)) * exp(-pow(dot(p, lat) / (3.4 + bk * 0.10), 2.0)) * exp(-bk / 15.0) * smoothstep(62.0, 28.0, bk) * smoothstep(-60.0, -34.0, p.y) * smoothstep(-3.0, 2.0, bk + 3.0 * front) * smoothstep(0.34 + bk * 0.006, 0.8, n1 * 0.6 + n2 * 0.4 + 0.12);
+    float rib = exp(-pow(ry / (1.2 + bk * 0.10), 2.0)) * exp(-pow(dot(p, lat) / (3.4 + bk * 0.10), 2.0)) * exp(-bk / 8.0) * smoothstep(5.5, 1.5, dot(p, fp)) * smoothstep(40.0, 16.0, bk) * smoothstep(-60.0, -34.0, p.y) * smoothstep(-3.0, 2.0, bk + 3.0 * front) * smoothstep(0.34 + bk * 0.006, 0.8, n1 * 0.6 + n2 * 0.4 + 0.12);
     float wake = exp(-pow(dot(p, lat) / (5.4 + bk * 0.07), 2.0)) * exp(-bk / 26.0) * smoothstep(3.5, 11.0, bk) * smoothstep(60.0, 30.0, bk) * smoothstep(0.30, 0.95, n3(vec3(p.xy / 15.0, (p.z + uTime * 44.0) / 34.0))) * ax; // only broad forms: this far out the march is coarse
     e *= ax; // the sheet ends with the hull; what trails from it does not
-    e += vec3(1.0, 0.44, 0.40) * rib * 0.75 + vec3(1.0, 0.36, 0.50) * wake * 0.085;
+    e += vec3(1.0, 0.44, 0.40) * rib * 0.16 + vec3(1.0, 0.36, 0.50) * wake * 0.085;
     L += e * h3 * dt; od += (k1 * 0.05 + k2 * 0.003) * ax * h3 * dt;
   }
-  oCol = vec4(L * flick, 1.0 - exp(-od));
+  oCol = vec4(L * flick * uGain, 1.0 - exp(-od));
 }`;
 
 export class UltraPlasma extends Carried {
-  constructor(shared: Record<string, IUniform>) { super(PLASMA, shared, { uFlow: { value: new Vector3(0, 0, 1) }, uHot: { value: 0 } }, 1); }
-  update(hot: number, base: Vector3, q: Quaternion, flow: Vector3, cam: Vector3, steps: number) {
+  constructor(shared: Record<string, IUniform>) { super(PLASMA, shared, { uFlow: { value: new Vector3(0, 0, 1) }, uHot: { value: 0 }, uGain: { value: 1 } }, 1); }
+  update(hot: number, base: Vector3, q: Quaternion, flow: Vector3, cam: Vector3, steps: number, gain = 1) {
     this.mesh.visible = hot > 0.05; if (!this.mesh.visible) return;
-    const u = this.m.uniforms; u.uHot.value = Math.min(hot, 1.1); u.uFlow.value.copy(flow); u.uSteps.value = steps + 24;
+    const u = this.m.uniforms; u.uGain.value = gain; u.uHot.value = Math.min(hot, 1.1); u.uFlow.value.copy(flow); u.uSteps.value = steps + 24;
     this.place(base, q, cam, [-28, -62, -72], [28, 74, 30]);
   }
 }
