@@ -96,15 +96,20 @@ class Game {
     form.addEventListener('change', (e) => apply((e.target as HTMLInputElement).name as keyof Setup));
     // plain clicks: a sandboxed frame may refuse form submission
     form.addEventListener('submit', (e) => e.preventDefault());
-    $('fly').addEventListener('click', () => this.begin(false));
-    form.addEventListener('keydown', (e) => { if (e.key === 'Enter' && e.target instanceof HTMLInputElement) { e.preventDefault(); this.begin(false); } });
+    $('fly').addEventListener('click', () => { void this.setFull(true); this.begin(false); });
+    form.addEventListener('keydown', (e) => { if (e.key === 'Enter' && e.target instanceof HTMLInputElement) { e.preventDefault(); void this.setFull(true); this.begin(false); } });
     $('demo').addEventListener('click', () => this.begin(true));
-    $('resume').addEventListener('click', () => this.action({ type: 'pause' }));
+    $('resume').addEventListener('click', () => { if (this.full) void this.setFull(true); this.action({ type: 'pause' }); });
     $('again').addEventListener('click', () => this.begin(this.demo, true));
     $('r-again').addEventListener('click', () => this.begin(this.demo));
     for (const id of ['quit', 'r-menu']) $(id).addEventListener('click', () => this.toMenu());
     $('result').addEventListener('keydown', (e) => { if (e.key === 'Enter' && e.target === $('result')) this.begin(this.demo); });
-    $('full').addEventListener('click', () => void this.fullscreen());
+    $('full').addEventListener('click', () => void this.setFull(!document.fullscreenElement));
+    document.addEventListener('fullscreenchange', () => {
+      const on = !!document.fullscreenElement; $('full').textContent = on ? 'Exit full screen' : 'Full screen';
+      // some browsers keep Esc to themselves and just leave full screen: treat that as the pause it was meant to be
+      if (!on) { this.leftFull = performance.now(); if (this.state === 'fly') this.action({ type: 'pause' }); }
+    });
     const vol = $<HTMLInputElement>('volume');
     this.sound.volume = store.get('volume', 0.7); vol.value = String(this.sound.volume);
     vol.addEventListener('input', () => { this.sound.setVolume(+vol.value); store.set('volume', +vol.value); });
@@ -114,14 +119,16 @@ class Game {
     document.addEventListener('visibilitychange', () => { if (document.hidden && this.state === 'fly') this.action({ type: 'pause' }); });
   }
 
-  private async fullscreen() {
+  /** The player is flying in full screen, so a resumed flight should be too. */
+  private full = false;
+  private leftFull = -1e9;
+  private async setFull(on: boolean) {
+    this.full = on;
     try {
-      if (document.fullscreenElement) await document.exitFullscreen();
-      else {
-        await document.documentElement.requestFullscreen();
-        // with the keyboard captured, Ctrl works as KSP's throttle-down without Ctrl+W closing the tab
-        await (navigator as unknown as { keyboard?: { lock?: (k: string[]) => Promise<void> } }).keyboard?.lock?.(['ControlLeft', 'ControlRight', 'KeyW', 'KeyT', 'KeyN', 'Escape']);
-      }
+      if (!on) { if (document.fullscreenElement) await document.exitFullscreen(); return; }
+      if (!document.fullscreenElement) await document.documentElement.requestFullscreen({ navigationUI: 'hide' });
+      // with the keyboard captured, Ctrl works as KSP's throttle-down without Ctrl+W closing the tab, and Esc pauses without leaving full screen
+      await (navigator as unknown as { keyboard?: { lock?: (k: string[]) => Promise<void> } }).keyboard?.lock?.(['ControlLeft', 'ControlRight', 'KeyW', 'KeyT', 'KeyN', 'Escape']);
     } catch { /* refused by the browser or frame */ }
   }
 
@@ -141,6 +148,7 @@ class Game {
   }
 
   toMenu() {
+    void this.setFull(false);
     this.ap = null; this.warp = 1;
     this.sim = Sim.parked(this.setup.scenario, this.setup.wind);
     this.quality(); this.view.setTime(this.setup.tod); this.view.reset(this.sim);
@@ -169,7 +177,9 @@ class Game {
   private action(a: Action) {
     if (this.state !== 'fly' && this.state !== 'pause') return;
     switch (a.type) {
-      case 'pause': this.show(this.state === 'fly' ? 'pause' : 'fly'); if (this.state === 'pause') $('resume').focus(); break;
+      case 'pause':
+        if (this.state === 'pause' && performance.now() - this.leftFull < 250) break; // the same Esc that left full screen
+        this.show(this.state === 'fly' ? 'pause' : 'fly'); if (this.state === 'pause') $('resume').focus(); break;
       case 'autopilot': {
         if (this.state !== 'fly' || this.sim.finished) break;
         this.input.release();

@@ -28,7 +28,7 @@ There are three graphics levels. High Quality adds a clear winter landscape with
 | --- | --- |
 | W A S D, Q E | Pitch and yaw, roll |
 | Shift, Z | Throttle up, full throttle. Either one lights the engines |
-| Ctrl, X | Throttle down, cut. Ctrl stops at minimum thrust; press it again to cut. In a window, Ctrl+W asks the browser to close the tab, so the game pauses and asks first; full screen avoids this |
+| Ctrl, X | Throttle down, cut. Ctrl stops at minimum thrust; press it again to cut. In a window, Ctrl+W asks the browser to close the tab, so the game pauses and asks first; full screen, which Fly turns on, avoids this in Chrome and Edge |
 | 1 2 3 | Engine group: 3, 13 or 33 on the booster; 1, 2 or 3 on the ship |
 | 4 5 6 7 8 | SAS: hold, retrograde, upright, boostback or bellyflop, prograde |
 | T, R | SAS on or off, RCS on or off |
