@@ -5,6 +5,7 @@ import { Site } from './site.ts';
 import { buildDunes } from './dunes.ts';
 import { Steam } from './steam.ts';
 import { Particles, Plasma, Plume } from './fx.ts';
+import { RcsJets } from './rcs.ts';
 import { surf, ultraPatch } from './materials.ts';
 import { lit, softShadows, ultraFor } from './ultra/materials.ts';
 import { UltraPlasma, UltraPlume, Vapour } from './ultra/fx.ts';
@@ -33,6 +34,7 @@ const rnd = (s = 1) => (Math.random() * 2 - 1) * s;
 export class View {
   readonly site = new Site();
   readonly particles: Particles;
+  private readonly jets: RcsJets;
   readonly origin = new Vector3();
   private readonly booster = buildBooster();
   private readonly ship = buildShip();
@@ -69,9 +71,10 @@ export class View {
     this.shipPlume = new Plume(SHIP.engines, fxu, [1.0, 2.95, 0]);
     this.plasma = new Plasma(fxu);
     this.particles = new Particles(4000, fxu);
+    this.jets = new RcsJets(fxu, this.particles.m.uniforms);
     pipe.u.tSteam.value = this.steamStd.tex;
     scene.add(this.site.far);
-    fx.add(this.boosterPlume.mesh, this.shipPlume.mesh, this.plasma.mesh, this.particles.mesh);
+    fx.add(this.boosterPlume.mesh, this.shipPlume.mesh, this.plasma.mesh, this.particles.mesh, this.jets.mesh);
     const L = this.sunLight;
     L.castShadow = true; L.shadow.normalBias = 0.12; L.shadow.bias = -0.0002; L.shadow.radius = 2.5;
     const c = L.shadow.camera; c.left = c.bottom = -135; c.right = c.top = 135; c.near = 10; c.far = 900;
@@ -89,7 +92,7 @@ export class View {
   setExtreme(on: boolean) {
     if (on !== this.extreme) {
       this.extreme = on;
-      for (const f of [this.boosterPlume, this.shipPlume, this.particles]) f.setExtreme(on);
+      for (const f of [this.boosterPlume, this.shipPlume, this.particles, this.jets]) f.setExtreme(on);
       this.steam.clear();
       this.setTime(this.tod);
     }
@@ -179,7 +182,7 @@ export class View {
 
   reset(s: Sim) {
     apron.uBurn.value = 0.75; apron.uWet.value = apron.uHotPad.value = 0;
-    this.particles.clear(); this.steam.clear(); this.burnT = 0; this.after = 0; this.wasLit = false; this.linger = 0;
+    this.particles.clear(); this.steam.clear(); this.jets.fit(s.spec.kind); this.burnT = 0; this.after = 0; this.wasLit = false; this.linger = 0;
     this.acc = { dust: 0, rcs: 0, stage: 0, vent: 0, burn: 0, jet: 0, grit: 0, ember: 0 };
     surf.uScorch.value = s.spec.kind === 'booster' ? 0.55 : 0.3;
     this.pipe.u.uCover.value = { calm: this.extreme ? 0.35 : 0.36, breezy: 0.45, strong: 0.55 }[s.wind.level];
@@ -187,7 +190,7 @@ export class View {
 
   /** Build every shader before play starts. */
   prime() {
-    const all = [this.booster.root, this.ship.root, this.site.group, this.boosterPlume.mesh, this.shipPlume.mesh, this.plasma.mesh, this.particles.mesh, ...(this.ultra && this.uFx ? Object.values(this.uFx).map((x) => x.mesh) : [])];
+    const all = [this.booster.root, this.ship.root, this.site.group, this.boosterPlume.mesh, this.shipPlume.mesh, this.plasma.mesh, this.particles.mesh, this.jets.mesh, ...(this.ultra && this.uFx ? Object.values(this.uFx).map((x) => x.mesh) : [])];
     const was = all.map((o) => o.visible);
     all.forEach((o) => { o.visible = true; });
     this.pipe.renderer.compile(this.pipe.scene, this.pipe.camera);
@@ -252,24 +255,18 @@ export class View {
     }
   }
 
+  /** Thruster jets, and in thick air the haze they leave behind. */
+  private thrusters(s: Sim, dt: number, base: Vector3, camRel: Vector3) {
+    const able = s.rcs && s.prop > 0 && s.outcome === 'flying', fade = 1 - smoothstep(9e3, 16e3, s.dynP), thin = Math.min(1, s.air.rho / 1.2);
+    const want = new Vector3(); if (able) want.copy(s.jets).multiplyScalar(fade);
+    this.acc.rcs += dt * 16 * smoothstep(0.1, 0.5, thin); const puffs = Math.floor(this.acc.rcs); this.acc.rcs -= puffs;
+    this.jets.update(want, base, s.q, camRel, s.air.p, a3.copy(s.va).negate(), s.dynP, dt, (p, d, f) => {
+      for (let i = 0; i < puffs; i++) this.particles.emit({ pos: p.clone().add(this.origin).addScaledVector(d, 3 + Math.random() * 3), vel: d.clone().multiplyScalar(16 + rnd(4)).add(s.vel).add(new Vector3(rnd(2), rnd(2), rnd(2))), size: 0.55, grow: 3.2, life: 0.7 + Math.random() * 0.5, color: [0.95, 0.97, 1], alpha: 0.13 * f, drag: 2.6 * thin });
+    });
+  }
+
   private emitters(s: Sim, dt: number) {
-    const P = this.particles, thin = Math.min(1, s.air.rho / 1.2);
-    // reaction control jets
-    const act = s.rcs && s.outcome === 'flying' ? Math.max(Math.abs(s.jets.x), Math.abs(s.jets.y), Math.abs(s.jets.z)) : 0;
-    if (act > 0.12 && s.dynP < 12000) {
-      this.acc.rcs += dt * 60 * act;
-      while (this.acc.rcs > 1) {
-        this.acc.rcs--;
-        const top = s.spec.kind === 'booster' ? 66 : 46, w = s.jets;
-        const useZ = Math.abs(w.x) >= Math.abs(w.z);
-        const dir = useZ ? a1.set(0, 0, -Math.sign(w.x)) : a1.set(Math.sign(w.z), 0, 0);
-        if (Math.abs(w.y) > Math.max(Math.abs(w.x), Math.abs(w.z))) dir.set(0, 0, 1);
-        const r = s.spec.kind === 'booster' ? 4.6 : 3.4;
-        const at = a2.copy(dir).multiplyScalar(r).setY(top - s.com).applyQuaternion(s.q).add(s.pos);
-        dir.applyQuaternion(s.q);
-        P.emit({ pos: at.clone(), vel: dir.clone().multiplyScalar(55 + Math.random() * 25).add(new Vector3(rnd(7), rnd(7), rnd(7))).add(s.vel), size: 0.5, grow: lerp(26, 7, thin), life: lerp(0.75, 0.5, thin), color: [0.95, 0.97, 1], alpha: 0.22, drag: 2.5 * thin });
-      }
-    }
+    const P = this.particles;
     // hot-staging fire venting through the truss
     if (s.spec.kind === 'booster' && !s.separated && s.t > 0.6) { this.acc.stage += dt * (this.ultra ? 300 : 150) * smoothstep(0.6, 1.6, s.t); while (this.acc.stage > 1) { this.acc.stage--; this.stagePuff(s, 0.8); } }
     // exhaust striking the pad or the sea
@@ -473,6 +470,7 @@ export class View {
     if (dt > 0) {
       s.wind.at(Math.max(s.alt, 5), s.t, this.particles.wind);
       this.emitters(s, dt);
+      this.thrusters(s, dt, base, camRel);
       this.aftermath(dt);
       if (this.ultra && !booster) this.embers(s, dt);
     }

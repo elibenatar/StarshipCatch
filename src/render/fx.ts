@@ -375,7 +375,8 @@ export class Particles {
     const S = Particles.S, o = this.next * S, d = this.d;
     this.next = (this.next + 1) % this.n;
     d[o] = p.pos.x; d[o + 1] = p.pos.y; d[o + 2] = p.pos.z; d[o + 3] = p.vel.x; d[o + 4] = p.vel.y; d[o + 5] = p.vel.z;
-    d[o + 6] = 0; d[o + 7] = p.life; d[o + 8] = p.size; d[o + 9] = p.grow;
+    d[o + 6] = -1; d[o + 7] = p.life; // not yet drawn: it starts where it was put, not a frame's travel ahead
+    d[o + 8] = p.size; d[o + 9] = p.grow;
     d[o + 10] = p.color[0]; d[o + 11] = p.color[1]; d[o + 12] = p.color[2]; d[o + 13] = p.alpha;
     d[o + 14] = p.heat ?? 0; d[o + 15] = p.cool ?? 1; d[o + 16] = p.drag ?? 0.6; d[o + 17] = p.rise ?? 0;
     d[o + 18] = Math.random() * 6.283; d[o + 19] = Math.random();
@@ -386,13 +387,14 @@ export class Particles {
     for (let i = 0; i < this.n; i++) {
       const o = i * S;
       if (d[o + 7] <= 0) continue;
-      d[o + 6] += dt;
+      const step = d[o + 6] < 0 ? 0 : dt;
+      d[o + 6] = Math.max(d[o + 6], 0) + step;
       if (d[o + 6] >= d[o + 7]) { d[o + 7] = 0; continue; }
-      const k = Math.exp(-d[o + 16] * dt);
-      d[o + 3] = W.x + (d[o + 3] - W.x) * k; d[o + 4] = d[o + 4] * k + d[o + 17] * dt; d[o + 5] = W.z + (d[o + 5] - W.z) * k;
-      d[o] += d[o + 3] * dt; d[o + 1] += d[o + 4] * dt; d[o + 2] += d[o + 5] * dt;
+      const k = Math.exp(-d[o + 16] * step);
+      d[o + 3] = W.x + (d[o + 3] - W.x) * k; d[o + 4] = d[o + 4] * k + d[o + 17] * step; d[o + 5] = W.z + (d[o + 5] - W.z) * k;
+      d[o] += d[o + 3] * step; d[o + 1] += d[o + 4] * step; d[o + 2] += d[o + 5] * step;
       if (d[o + 1] < 0.5) { d[o + 1] = 0.5; if (d[o + 4] < 0) d[o + 4] *= -0.12; }
-      d[o + 8] += d[o + 9] * dt; d[o + 14] *= Math.exp(-dt * d[o + 15]);
+      d[o + 8] += d[o + 9] * step; d[o + 14] *= Math.exp(-step * d[o + 15]);
       ord.push({ i, z: (d[o] - cam.x) * fwd.x + (d[o + 1] - cam.y) * fwd.y + (d[o + 2] - cam.z) * fwd.z });
     }
     ord.sort((a, b) => b.z - a.z);
