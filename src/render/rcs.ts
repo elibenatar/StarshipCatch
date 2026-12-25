@@ -10,33 +10,32 @@ export interface Nozzle {
   /** Roll it gives, +1 or -1 about the long axis, or 0. */
   roll: number;
 }
-export interface Pod { az: number; y: number; r: number; nozzles: Nozzle[] }
+/** A thruster port: a hole flush with the skin at heading az and height y. wide: how far a slanted bore stretches it round the hull. */
+export interface Port extends Nozzle { az: number; y: number; wide: number }
 
-/** Pods sit high up for leverage: between the grid fins on the booster, and on the ship's leeward nose, clear of flaps and tiles. */
-function pods(azimuths: number[], y: number, r: number, side: (az: number) => number, reach: [number, number]): Pod[] {
-  return azimuths.map((deg) => {
-    const az = deg * DEG, n = new Vector3(Math.sin(az), 0, Math.cos(az)), t = new Vector3(Math.cos(az), 0, -Math.sin(az));
-    const at = (o: number, u: number) => new Vector3(0, y, 0).addScaledVector(n, r + o).addScaledVector(t, u);
-    return {
-      az, y, r, nozzles: [
-        { pos: at(reach[0], 0), dir: n.clone(), push: true, roll: 0 },
-        // gas along +t pushes the hull along -t, which turns it backwards about y
-        ...[1, -1].map((k) => ({ pos: at(reach[0] * 0.26, k * reach[1]), dir: t.clone().multiplyScalar(k), push: side(deg) === k, roll: -k })),
-      ],
-    };
-  });
+/**
+ * Ports come in threes, high up for leverage: one straight out and one slanted each way round the hull. They sit between
+ * the booster's grid fins, and on the ship's flanks just leeward of the tiles and above the forward flaps.
+ */
+function ports(headings: number[], y: number, r: number, gap: number, slantedPush: boolean): Port[] {
+  return headings.flatMap((deg) => [0, 1, -1].map((k): Port => {
+    const az = deg * DEG + (k * gap) / r, n = new Vector3(Math.sin(az), 0, Math.cos(az)), t = new Vector3(Math.cos(az), 0, -Math.sin(az));
+    // gas along +t pushes the hull along -t, which turns it backwards about y
+    return { az, y, wide: k ? 1.2 : 1, pos: n.clone().multiplyScalar(r).setY(y), dir: n.clone().multiplyScalar(k ? 0.5 : 1).addScaledVector(t, k * 0.866), push: !k || slantedPush, roll: -k };
+  }));
 }
-export const PODS: Record<VehicleKind, Pod[]> = {
-  booster: pods([45, 135, 225, 315], 66.5, 4.5, () => 0, [0.62, 0.72]),
-  ship: pods([130, -130], 49, 2.45, (d) => (d > 0 ? -1 : 1), [0.36, 0.5]),
+export const PORTS: Record<VehicleKind, Port[]> = {
+  booster: ports([45, 135, 225, 315], 66.5, 4.5, 0.62, false),
+  ship: ports([131, -131], 49, 2.51, 0.5, true),
 };
+export const PORT_R = 0.15;
 
 /** How hard each nozzle should fire for a torque demand about body x, y and z (each -1 to 1). */
 export function allot(list: Nozzle[], w: Vector3, out: number[]): number[] {
   // the nose goes the opposite way to the gas: gas along (w.z, 0, -w.x) makes the torque asked for
   const side = Math.hypot(w.x, w.z), dx = side > 1e-6 ? w.z / side : 0, dz = side > 1e-6 ? -w.x / side : 0;
   list.forEach((n, i) => {
-    const along = n.push ? smoothstep(0.3, 0.6, n.dir.x * dx + n.dir.z * dz) * Math.min(side, 1) : 0;
+    const along = n.push ? smoothstep(0.42, 0.52, n.dir.x * dx + n.dir.z * dz) * Math.min(side, 1) : 0;
     out[i] = clamp(along + Math.max(0, n.roll * w.y), 0, 1);
   });
   out.length = list.length;
@@ -60,7 +59,7 @@ export class Valves {
   clear() { this.flow.fill(0); this.open.fill(false); this.held.fill(0); }
 }
 
-const R0 = 0.17;
+const R0 = 0.14;
 const VERT = /* glsl */ `
 in vec3 iPos, iDir, iBend; in vec4 iJet; // flow, length, spread, seed
 flat out vec3 vO, vE, vU, vV, vB; flat out vec4 vJ; out vec3 vW;
@@ -145,7 +144,7 @@ export class RcsJets {
     this.fit('booster');
   }
   setExtreme(on: boolean) { if (on === 'EXTREME' in this.m.defines) return; if (on) this.m.defines.EXTREME = 1; else delete this.m.defines.EXTREME; this.m.needsUpdate = true; }
-  fit(kind: VehicleKind) { this.kind = kind; this.list = PODS[kind].flatMap((p) => p.nozzles); this.valves = new Valves(this.list.length); this.mesh.visible = false; }
+  fit(kind: VehicleKind) { this.kind = kind; this.list = PORTS[kind]; this.valves = new Valves(this.list.length); this.mesh.visible = false; }
 
   /**
    * demand: torque asked of the thrusters. base: engine plane relative to the scene's origin. air: air velocity past the

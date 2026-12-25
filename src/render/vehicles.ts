@@ -1,10 +1,10 @@
-import { BufferGeometry, CanvasTexture, Color, DoubleSide, Float32BufferAttribute, Group, InstancedBufferAttribute, InstancedMesh, Matrix4, Mesh, MeshStandardMaterial, Quaternion, SphereGeometry, Vector3, type Material } from 'three';
+import { BufferGeometry, CanvasTexture, Color, DoubleSide, Float32BufferAttribute, Group, InstancedBufferAttribute, InstancedMesh, Matrix4, Mesh, MeshBasicMaterial, MeshStandardMaterial, Quaternion, SphereGeometry, Vector3, type Material } from 'three';
 import { Builder, lathe, plate, type P3 } from './geo.ts';
 import { bellMat, boosterSteel, finMat, flapMat, shipHull, structure } from './materials.ts';
 import { BOOSTER, SHIP, type EngineDef } from '../sim/specs.ts';
 import type { Sim } from '../sim/sim.ts';
 import { clamp, DEG } from '../sim/world.ts';
-import { PODS, type Pod } from './rcs.ts';
+import { PORTS, PORT_R, type Port } from './rcs.ts';
 
 /** Names the material's counterpart in the Ultra set. */
 const tag = <T extends Material>(m: T, name: string) => { m.userData.hull = name; return m; };
@@ -100,20 +100,24 @@ function gridFin(): BufferGeometry {
   return b.build();
 }
 
-/** Thruster housings and their nozzles. */
-function thrusters(pods: Pod[], round: boolean, shell: Material, bore: Material): Group {
-  const h = new Builder(), n = new Builder(), g = new Group();
-  for (const p of pods) {
-    const at = (o: number) => [(p.r + o) * Math.sin(p.az), p.y, (p.r + o) * Math.cos(p.az)] as const;
-    if (round) h.add( // leaning back with the nose
-      new SphereGeometry(1, 24, 14), new Matrix4().makeRotationY(p.az).multiply(new Matrix4().makeRotationX(-0.41)).multiply(new Matrix4().makeScale(0.42, 1.05, 0.3)).setPosition(...at(-0.03)));
-    else { h.box(...at(0.12), 1.15, 0.95, 0.62, p.az); h.box(...at(0.12), 0.85, 1.35, 0.5, p.az); }
-    for (const { pos, dir } of p.nozzles) {
-      const a = pos.clone().addScaledVector(dir, -0.3), c = pos.clone().addScaledVector(dir, 0.012), b: P3 = [pos.x, pos.y, pos.z];
-      h.tube([a.x, a.y, a.z], b, 0.10, 14, 0.17, false); n.tube([pos.x - dir.x * 0.02, pos.y, pos.z - dir.z * 0.02], [c.x, c.y, c.z], 0.135, 14, 0.135, false);
+/** Thruster ports: dark round holes with a thin lip, laid on the curve of the skin. radius: of the hull at a height. */
+function thrusterPorts(ports: Port[], radius: (y: number) => number): Group {
+  const N = 28, g = new Group();
+  const patch = (r0: number, r1: number, lift: number, m: Material) => {
+    const pos: number[] = [], nor: number[] = [], idx: number[] = [];
+    for (const p of ports) {
+      const slope = (radius(p.y + 0.1) - radius(p.y - 0.1)) / 0.2, c = 1 / Math.hypot(1, slope), base = pos.length / 3;
+      for (let i = 0; i <= N; i++) for (const r of [r0, r1]) {
+        const a = (i / N) * Math.PI * 2, y = p.y + r * Math.cos(a) * c, R = radius(y) + lift, h = p.az + (r * p.wide * Math.sin(a)) / R;
+        pos.push(R * Math.sin(h), y, R * Math.cos(h)); nor.push(c * Math.sin(h), -slope * c, c * Math.cos(h));
+        if (i < N && r === r0) { const k = base + i * 2; idx.push(k, k + 1, k + 2, k + 2, k + 1, k + 3); }
+      }
     }
-  }
-  g.add(mesh(h.build(), shell), mesh(n.build(), bore));
+    const b = new BufferGeometry(); b.setAttribute('position', new Float32BufferAttribute(pos, 3)); b.setAttribute('normal', new Float32BufferAttribute(nor, 3)); b.setIndex(idx);
+    const x = new Mesh(b, m); x.receiveShadow = true; g.add(x);
+  };
+  patch(0, PORT_R, 0.014, new MeshBasicMaterial({ color: 0x000000, side: DoubleSide }));
+  patch(PORT_R, PORT_R + 0.025, 0.014, new MeshStandardMaterial({ color: 0x4a4744, roughness: 0.5, metalness: 0.9, side: DoubleSide }));
   return g;
 }
 
@@ -187,7 +191,7 @@ export function buildBooster(): VehicleModel {
   lug.tube([0, BOOSTER.catchY + 0.6, R - 0.1], [0, BOOSTER.catchY + 2.4, R + 0.1], 0.75, 14, 0.6, false);
   root.add(mesh(lug.build(), dark));
 
-  root.add(thrusters(PODS.booster, false, structure(new Color(0.40, 0.40, 0.405), 0.55, 0.6), dark));
+  root.add(thrusterPorts(PORTS.booster, () => R));
 
   const engines = new EngineSet(BOOSTER.engines, 1.75);
   root.add(engines.group);
@@ -285,7 +289,7 @@ export function buildShip(): VehicleModel {
   }
   root.add(mesh(hinge.build(), fm));
 
-  root.add(thrusters(PODS.ship, true, structure(new Color(0.30, 0.295, 0.29), 0.5, 0.9), structure(new Color(0.03, 0.03, 0.032), 0.8, 0.3)));
+  root.add(thrusterPorts(PORTS.ship, noseR));
 
   const engines = new EngineSet(SHIP.engines, 2.3);
   root.add(engines.group);

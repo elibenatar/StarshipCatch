@@ -1,12 +1,12 @@
 import { describe, expect, it } from 'vitest';
 import { Vector3 } from 'three';
 import { Particles } from '../src/render/fx.ts';
-import { allot, PODS, Valves } from '../src/render/rcs.ts';
+import { allot, PORTS, Valves } from '../src/render/rcs.ts';
 import { BOOSTER, SHIP } from '../src/sim/specs.ts';
 
 describe('thrusters', () => {
   for (const spec of [BOOSTER, SHIP]) {
-    const list = PODS[spec.kind].flatMap((p) => p.nozzles);
+    const list = PORTS[spec.kind];
     for (const [name, axis] of [['pitch', 'x'], ['roll', 'y'], ['yaw', 'z']] as const) for (const s of [1, -1]) it(`${spec.kind}: the nozzles that fire for ${name} ${s > 0 ? '+' : '-'} turn it that way`, () => {
       const w = new Vector3(); w[axis] = s;
       const lv = allot(list, w, []), M = new Vector3();
