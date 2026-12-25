@@ -226,7 +226,7 @@ function ship() {
         ${PLASMA}
         tiles(vec2(ang * rad, P.y), px, uChar, hot, tang, upV);
         colMul = tileC / vec3(0.69, 0.68, 0.665); roughAdd = tileR - 0.22; bend = tileN; cav = cavT;
-        glow += tileG * 0.34 + wash * (tileC * 3.0 + 0.030 + 0.07 * pow(1.0 - abs(toward), 3.0));
+        glow += tileG * 0.34 + wash * (tileC * 3.0 + 0.030 + 0.07 * pow(max(1.0 - abs(toward), 0.0), 3.0));
       } else {
         float st = abs(fract(arc / 0.30) - 0.5);
         float rib = smoothstep(0.2, 0.13, st) * (smoothstep(0.5, 0.42, abs(P.y - 9.2)) + smoothstep(0.5, 0.42, abs(P.y - 23.4)) + smoothstep(0.5, 0.42, abs(P.y - 33.6))) * smoothstep(0.3, 0.04, px);

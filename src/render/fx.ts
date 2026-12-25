@@ -3,6 +3,7 @@ import {
   PlaneGeometry, Quaternion, ShaderMaterial, Vector3, type IUniform,
 } from 'three';
 import type { EngineDef } from '../sim/specs.ts';
+import { SAFE } from './safe.glsl.ts';
 
 /** Switch a material between the standard and Extreme versions of its shader. */
 function toggle(m: ShaderMaterial, on: boolean) {
@@ -21,6 +22,7 @@ void main() {
 }`;
 export const VOL_HEAD = /* glsl */ `
 precision highp float; precision highp sampler3D;
+${SAFE}
 in vec3 vL; in vec3 vW; out vec4 oCol;
 uniform sampler2D tDepth; uniform sampler3D tNoise3;
 uniform vec2 uRes, uNF; uniform vec3 uFwdV; uniform float uTime, uFrame;
@@ -105,7 +107,7 @@ void main() {
         ab += m * 0.24;
       }
       // a thin pink breath of entrained air around the bundle
-      float R = uRc + 0.5 + s * 0.05, h = exp(-pow(rr / R, 2.0) * 1.8) * smoothstep(0.35, 0.8, w1) * smoothstep(Lj * 1.05, Lj * 0.2, s) * uPower * dense;
+      float R = uRc + 0.5 + s * 0.05, h = exp(-sq(rr / R) * 1.8) * smoothstep(0.35, 0.8, w1) * smoothstep(Lj * 1.05, Lj * 0.2, s) * uPower * dense;
       em += vec3(1.0, 0.46, 0.44) * h * 0.55; ab += h * 0.035;
     }
     if (uAfter > 0.01 && s > -1.5 && s < 26.0) {
@@ -156,7 +158,7 @@ void main() {
     if (uWrap > 0.01) {
       float y = p.y, up = max(y, 0.0), o = rr - 4.6;
       float n = n3(vec3(q / 9.0, (y - uTime * 80.0) / 26.0)) * 0.7 + n3(vec3(q / 3.4, (y - uTime * 105.0) / 9.0)) * 0.3;
-      float sh = exp(-pow(max(o, 0.0) / (1.1 + up * 0.10 + 1.3 * uWrap), 2.0)) * exp(-up / (4.0 + 12.0 * uWrap)) * smoothstep(-9.0, 0.0, y);
+      float sh = exp(-sq(max(o, 0.0) / (1.1 + up * 0.10 + 1.3 * uWrap))) * exp(-up / (4.0 + 12.0 * uWrap)) * smoothstep(-9.0, 0.0, y);
       float d = sh * smoothstep(0.42, 0.75, n + 0.12 * uWrap) * uWrap * uPower;
       em += mix(vec3(1.0, 0.34, 0.10), vec3(1.0, 0.70, 0.42), d) * d * 6.5; ab += d * 0.14;
     }
@@ -169,7 +171,7 @@ void main() {
 #ifdef EXTREME
   float vl = veil(tIn < 0.0 ? t0 : tIn); L *= vl; T = 1.0 - (1.0 - T) * vl;
 #endif
-  oCol = vec4(L, 1.0 - T);
+  oCol = safe(vec4(L, 1.0 - T));
 }`;
 
 export class Plume {
@@ -237,7 +239,7 @@ void main() {
   t1 = min(t1, sceneDist(rdW)); if (t1 <= t0) discard;
   float dt = (t1 - t0) / float(uSteps), t = t0 + dt * fract(ign(gl_FragCoord.xy) + uFrame * 0.61803399);
   vec3 L = vec3(0.0); float od = 0.0;
-  vec3 fp = normalize(uFlow - vec3(0.0, uFlow.y, 0.0)); vec3 lat = normalize(cross(vec3(0.0, 1.0, 0.0), fp));
+  vec3 fp = normalize(vec3(uFlow.x, 0.0, uFlow.z + 1e-5)); vec3 lat = normalize(cross(vec3(0.0, 1.0, 0.0), fp));
   float drift = uFlow.y / max(length(uFlow.xz), 0.25);
   for (int i = 0; i < uSteps; i++, t += dt) {
     vec3 p = uCamL + rd * t;
@@ -254,13 +256,13 @@ void main() {
     vec3 e2 = vec3(1.0, 0.86, 0.80) * k1 * 2.0 + vec3(1.0, 0.20, 0.40) * k2 * (0.8 + 0.5 * fl1) * 0.36 + vec3(0.60, 0.20, 0.85) * k3 * (0.7 + 0.6 * fl1) * 0.030;
     // the sheet tears off the skirt and trails as a ribbon
     float bk = max(-dot(p, fp), 0.0), ry = p.y + 1.5 + bk * (drift + 0.32);
-    float rib = exp(-pow(ry / (1.0 + bk * 0.05), 2.0)) * exp(-pow(dot(p, lat) / (3.4 + bk * 0.04), 4.0)) * exp(-bk / 17.0) * smoothstep(50.0, 28.0, bk) * smoothstep(-3.0, 2.0, bk + 3.0 * front) * (0.6 + 0.8 * fl2);
+    float rib = exp(-sq(ry / (1.0 + bk * 0.05))) * exp(-sq(sq(dot(p, lat) / (3.4 + bk * 0.04)))) * exp(-bk / 17.0) * smoothstep(50.0, 28.0, bk) * smoothstep(-3.0, 2.0, bk + 3.0 * front) * (0.6 + 0.8 * fl2);
     rib *= smoothstep(5.5, 1.5, dot(p, fp)); // it streams away from the ship, never out into the oncoming air
     e2 += vec3(1.0, 0.36, 0.46) * rib * 0.8;
     float h3 = uHot * uHot * step(-0.35, od2);
     L += e2 * ax * h3 * dt * 0.62; od += (k1 * 0.05 + k2 * 0.003) * ax * h3 * dt;
   }
-  oCol = vec4(L * uGain, 1.0 - exp(-od));
+  oCol = safe(vec4(L * uGain, 1.0 - exp(-od)));
 }`;
 
 /** Re-entry glow around the ship. */
@@ -302,6 +304,7 @@ void main() {
 }`;
 const PART_FRAG = /* glsl */ `
 precision highp float; precision highp sampler3D;
+${SAFE}
 in vec2 vQ; in vec4 vC; in vec4 vM; in float vD; in vec3 vR; out vec4 oCol;
 uniform sampler2D tDepth; uniform sampler3D tNoise3; uniform vec2 uRes, uNF; uniform float uTime;
 uniform vec3 uSunC, uAmbC, uSunD, uFireRel, uFireC;
@@ -332,7 +335,7 @@ void main() {
   c += vC.rgb * uFireC * 0.02;
   float h = vM.y;
   vec3 fire = mix(vec3(1.0, 0.16, 0.03), vec3(1.0, 0.72, 0.36), clamp(h * 1.2 + n - 0.7, 0.0, 1.0)) * h * h * 55.0 * smoothstep(0.35, 0.75, n * 0.7 + h * 0.5);
-  oCol = vec4(c * a + fire * a, a * (1.0 - 0.55 * clamp(h, 0.0, 1.0)));
+  oCol = safe(vec4(c * a + fire * a, a * (1.0 - 0.55 * clamp(h, 0.0, 1.0))));
 }`;
 
 export interface Puff {

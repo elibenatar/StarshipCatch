@@ -2,6 +2,7 @@ import {
   AdditiveBlending, CustomBlending, GLSL3, HalfFloatType, LinearFilter, Matrix3, Matrix4, Mesh, NoBlending, OneFactor, OneMinusSrcAlphaFactor, OrthographicCamera, PlaneGeometry, RGBAFormat, Scene, ShaderMaterial, Vector2, Vector3, Vector4,
   WebGLRenderTarget, type IUniform, type PerspectiveCamera, type Quaternion, type Texture, type WebGLRenderer,
 } from 'three';
+import { SAFE } from '../safe.glsl.ts';
 import { SKY_COMMON } from '../sky.glsl.ts';
 
 /**
@@ -116,7 +117,7 @@ uniform mat4 uPrevVP; uniform vec3 uCamDelta; uniform float uAlpha;
 uniform vec3 uB0[2], uB1[2], uAx[2]; uniform mat3 uRot[2]; uniform float uLen[2];
 vec3 ycc(vec3 c) { return vec3(dot(c, vec3(0.25, 0.5, 0.25)), dot(c, vec3(0.5, 0.0, -0.5)), dot(c, vec3(-0.25, 0.5, -0.25))); }
 vec3 rgb(vec3 c) { float t = c.x - c.z; return vec3(t + c.y, c.x + c.z, t - c.y); }
-vec3 comp(vec3 c) { return c / (1.0 + max(c.r, max(c.g, c.b)) * 0.25); }
+vec3 comp(vec3 c) { c = safe(c); return c / (1.0 + max(c.r, max(c.g, c.b)) * 0.25); }
 vec3 expd(vec3 c) { return c / max(1.0 - max(c.r, max(c.g, c.b)) * 0.25, 1e-3); }
 vec3 histAt(vec2 uv) {
   // Catmull-Rom in five taps: keeps the picture crisp however long it accumulates
@@ -136,7 +137,7 @@ void main() {
   vec3 sum = vec3(0.0), m1 = vec3(0.0), m2 = vec3(0.0), mn = vec3(1e9), mx = vec3(-1e9); float ws = 0.0, near = 0.0, fxA = 0.0, bestZ = 2.0; ivec2 bestP = ic;
   for (int y = -1; y <= 1; y++) for (int x = -1; x <= 1; x++) {
     ivec2 q = clamp(ic + ivec2(x, y), ivec2(0), hiP);
-    vec4 t = texelFetch(tCur, q, 0); vec3 s = ycc(comp(max(t.rgb, vec3(0.0))));
+    vec4 t = safe(texelFetch(tCur, q, 0)); vec3 s = ycc(comp(max(t.rgb, vec3(0.0))));
     vec2 d = vec2(ic + ivec2(x, y)) + 0.5 - pin; float r2 = dot(d, d), w = exp(-r2 * tight) + 1e-4 * exp(-r2 * 2.0);
     sum += s * w; ws += w; near = max(near, exp(-r2 * tight)); fxA = max(fxA, t.a * step(dot(d, d), 1.0));
     m1 += s; m2 += s * s; mn = min(mn, s); mx = max(mx, s);
@@ -160,7 +161,7 @@ void main() {
   if (uAlpha >= 1.0 || q.w <= 0.0 || any(lessThan(h, vec2(0.0))) || any(greaterThan(h, vec2(1.0)))) { oCol = vec4(expd(clamp(rgb(cur), vec3(0.0), vec3(3.99))), 1.0); return; }
   // what holds still on screen may keep detail finer than this frame's samples can show; what moves is held closer to them
   float still = (1.0 - smoothstep(0.02, 0.6, length((h - vUv) / uPx))) * (fx ? 0.0 : 1.0); vec3 slack = (mx - mn) * 0.45 * still; float gm = mix(1.35, 2.6, still);
-  vec3 H = ycc(histAt(h)), lo = max(m1 - sd * gm, mn - slack), hi = min(m1 + sd * gm, mx + slack);
+  vec3 H = ycc(safe(histAt(h))), lo = max(m1 - sd * gm, mn - slack), hi = min(m1 + sd * gm, mx + slack);
   // pull the history to the edge of what is plausible here, along the line to the mean
   vec3 dv = H - m1, un = abs(dv) / max(vec3(1e-5), max(hi - m1, m1 - lo)); float k = max(un.x, max(un.y, un.z)); if (k > 1.0) H = m1 + dv / k;
   // a sample that fell close by counts for more than one interpolated from its neighbours
@@ -171,6 +172,7 @@ void main() {
 /** Soft volumes are marched at half size; this lays them over the frame without bleeding across outlines. */
 const VOLUME_UP = /* glsl */ `
 precision highp float;
+${SAFE}
 in vec2 vUv; out vec4 oCol;
 uniform sampler2D tVol, tDepth; uniform vec2 uPx, uNF;
 float dist(vec2 u) { float z = textureLod(tDepth, u, 0.0).r; return z >= 1.0 ? 1e6 : uNF.x * uNF.y / (uNF.y - z * (uNF.y - uNF.x)); }
@@ -178,7 +180,7 @@ void main() {
   float d = dist(vUv); vec2 q = vUv / uPx - 0.5, b = floor(q), f = q - b; vec4 s = vec4(0.0); float ws = 0.0;
   for (int j = 0; j < 4; j++) {
     vec2 o = vec2(j & 1, j >> 1), u = (b + o + 0.5) * uPx; float w = (mix(1.0 - f.x, f.x, o.x) * mix(1.0 - f.y, f.y, o.y) + 1e-3) / (0.01 + min(abs(dist(u) - d) / d, 1.0));
-    s += textureLod(tVol, u, 0.0) * w; ws += w;
+    s += safe(textureLod(tVol, u, 0.0)) * w; ws += w;
   }
   oCol = s / ws;
 }`;

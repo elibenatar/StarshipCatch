@@ -37,8 +37,8 @@ void dense(vec2 q, float s, float w, inout vec3 em, inout float ab) {
     float body = smoothstep(rj * 1.10, rj * 0.55, edge), x = edge / rj;
     float fray = smoothstep(Lj * (0.70 + 0.55 * w1), Lj * 0.20, s + (w2 - 0.5) * s * 0.85);
     // each diamond: oblique shocks closing to a bright disc, then a hot core fading downstream of it
-    float tri = abs(2.0 * ph - 1.0), oblique = exp(-pow((x - tri * 0.80) * 7.0, 2.0)) * step(0.02, tri);
-    float disc = exp(-pow((ph - 0.5) * cell / 0.17, 2.0)) * smoothstep(0.62, 0.30, x), after = step(0.5, ph) * exp(-(ph - 0.5) * 5.5) * smoothstep(0.50, 0.05, x);
+    float tri = abs(2.0 * ph - 1.0), oblique = exp(-sq((x - tri * 0.80) * 7.0)) * step(0.02, tri);
+    float disc = exp(-sq((ph - 0.5) * cell / 0.17)) * smoothstep(0.62, 0.30, x), after = step(0.5, ph) * exp(-(ph - 0.5) * 5.5) * smoothstep(0.50, 0.05, x);
     float shock = (disc * 1.0 + after * 0.42 + oblique * 0.13) * damp;
     float rim = smoothstep(0.50, 0.98, x) * body;
     // clear violet from burnt methane, going pink and then salmon where air gets in and the rest burns
@@ -47,7 +47,7 @@ void dense(vec2 q, float s, float w, inout vec3 em, inout float ab) {
     em += c * m * (3.0 + 15.0 * exp(-s / 3.4) + 1.5 * rim * mixIn * smoothstep(0.35, 0.75, w3)) + mix(vec3(0.95, 0.90, 1.0), vec3(1.0, 0.86, 0.74), mixIn) * shock * fray * lv * w * 34.0;
     ab += m * 0.17;
   }
-  float R = uRc + 0.6 + s * 0.055, rr = length(q), h = exp(-pow(rr / R, 2.0) * 1.7) * smoothstep(0.38, 0.8, w1 * 0.7 + w2 * 0.3) * smoothstep(Lj * 1.15, Lj * 0.2, s) * uPower * w;
+  float R = uRc + 0.6 + s * 0.055, rr = length(q), h = exp(-sq(rr / R) * 1.7) * smoothstep(0.38, 0.8, w1 * 0.7 + w2 * 0.3) * smoothstep(Lj * 1.15, Lj * 0.2, s) * uPower * w;
   em += vec3(1.0, 0.42, 0.34) * h * 0.55; ab += h * 0.022;
 }
 
@@ -63,7 +63,7 @@ void thin(vec2 q, float s, vec3 rd, float w, inout vec3 em, inout float ab) {
   float fil = 0.35 + 1.05 * smoothstep(0.28, 0.80, f1 * 0.45 + f2 * 0.35 + f3 * 0.28);
   float petals = 1.0 + 0.30 * cos(az * uOn) * exp(-lg * 1.1) * smoothstep(0.1, 0.5, u);
   float feather = smoothstep(1.14, 0.35, u + (f2 - 0.5) * 0.42 * smoothstep(0.0, 1.0, lg));
-  float core = pow(max(cos(min(u, 1.0) * 1.5708), 0.0), 1.55), shell = exp(-pow((u - 0.78 - (f1 - 0.5) * 0.30) / 0.15, 2.0));
+  float core = pow(max(cos(min(u, 1.0) * 1.5708), 0.0), 1.55), shell = exp(-sq((u - 0.78 - (f1 - 0.5) * 0.30) / 0.15));
   float fall = 1.0 / (rad * rad);
   float dens = (core * 1.0 + shell * 0.30) * feather * fil * petals * fall * uPower * w;
   // recombination glow: near-white at the lip, through lilac to a deep blue as it cools
@@ -80,11 +80,11 @@ void thin(vec2 q, float s, vec3 rd, float w, inout vec3 em, inout float ab) {
     if (uRing[k].y < 1.0) continue;
     float lv, d = engine(k, q, lv); if (lv < 0.03) continue;
     float rj = 0.55 + s * mix(0.05, 0.40, uVac), g = exp(-d * d / (rj * rj) * 2.3) * pow(0.55 / rj, 1.35) * lv * w * smoothstep(120.0, 12.0, s);
-    float cl = fract(s / (4.4 * uExpand) + 0.05), kn = exp(-pow((cl - 0.5) * 7.0, 2.0)) * (1.0 - smoothstep(0.25, 0.8, uVac)) * exp(-s / 40.0);
+    float cl = fract(s / (4.4 * uExpand) + 0.05), kn = exp(-sq((cl - 0.5) * 7.0)) * (1.0 - smoothstep(0.25, 0.8, uVac)) * exp(-s / 40.0);
     em += (mix(vec3(0.90, 0.78, 1.0), vec3(0.62, 0.70, 1.0), smoothstep(2.0, 24.0, s)) * 15.0 + vec3(1.0, 0.92, 0.95) * kn * 26.0) * g; ab += g * 0.05;
     // the seam where two neighbours meet
     float a = atan(q.x, q.y) - (k == 0 ? uSeed : 0.0), sm = abs(fract(a / TAU * uRing[k].y) - 0.5);
-    em += vec3(0.80, 0.80, 1.0) * exp(-pow((0.5 - sm) * rr * TAU / uRing[k].y / (0.22 + s * 0.02), 2.0)) * exp(-pow((rr - uRing[k].x) / (0.5 + s * 0.30), 2.0)) * smoothstep(1.0, 6.0, s) * exp(-s / 16.0) * uPower * w * 1.6;
+    em += vec3(0.80, 0.80, 1.0) * exp(-sq((0.5 - sm) * rr * TAU / uRing[k].y / (0.22 + s * 0.02))) * exp(-sq((rr - uRing[k].x) / (0.5 + s * 0.30))) * smoothstep(1.0, 6.0, s) * exp(-s / 16.0) * uPower * w * 1.6;
   }
 }
 
@@ -114,14 +114,14 @@ void main() {
       // supersonic retropropulsion: a blunt fireball that folds back round the hull
       float y = p.y, up = max(y, 0.0), rr = length(q), o = rr - 4.6;
       float n = n3(vec3(q / 9.0, (y - uTime * 80.0) / 26.0)) * 0.6 + n3(vec3(q / 3.4, (y - uTime * 105.0) / 9.0)) * 0.28 + n3(vec3(q / 1.2, (y - uTime * 130.0) / 3.4)) * 0.12;
-      float sh = exp(-pow(max(o, 0.0) / (1.1 + up * 0.10 + 1.3 * uWrap), 2.0)) * exp(-up / (4.0 + 12.0 * uWrap)) * smoothstep(-9.0, 0.0, y), d = sh * smoothstep(0.42, 0.75, n + 0.12 * uWrap) * uWrap * uPower;
+      float sh = exp(-sq(max(o, 0.0) / (1.1 + up * 0.10 + 1.3 * uWrap))) * exp(-up / (4.0 + 12.0 * uWrap)) * smoothstep(-9.0, 0.0, y), d = sh * smoothstep(0.42, 0.75, n + 0.12 * uWrap) * uWrap * uPower;
       em += mix(vec3(1.0, 0.27, 0.07), vec3(1.0, 0.72, 0.46), d) * d * 6.5; ab += d * 0.14;
     }
     if (tIn < 0.0 && ab > 0.004) tIn = t;
     L += T * em * dt * 0.36; T *= exp(-ab * dt); if (T < 0.02) break;
   }
   L *= uNear; float vl = veil(tIn < 0.0 ? t0 : tIn);
-  oCol = vec4(min(L, vec3(900.0)) * vl, (1.0 - T) * vl);
+  oCol = safe(vec4(min(L, vec3(900.0)) * vl, (1.0 - T) * vl));
 }`;
 
 const volume = (frag: string, uniforms: Record<string, IUniform>) => new ShaderMaterial({
@@ -188,7 +188,7 @@ void main() {
   float den = max(1.0 - rd.y * rd.y, 1e-4), tc = clamp(-dot(uCamL.xz, rd.xz) / den, t0, t1), D = max(length(uCamL.xz + rd.xz * tc), 4.0) + 5.0;
   float a0 = atan((t0 - tc) / D), a1 = atan((t1 - tc) / D), jit = fract(ign(gl_FragCoord.xy) + uFrame * 0.61803399), tp = t0;
   vec3 L = vec3(0.0); float od = 0.0;
-  vec3 fp = normalize(uFlow - vec3(0.0, uFlow.y, 0.0)), lat = normalize(cross(vec3(0.0, 1.0, 0.0), fp)); float drift = uFlow.y / max(length(uFlow.xz), 0.25), h3 = uHot * uHot;
+  vec3 fp = normalize(vec3(uFlow.x, 0.0, uFlow.z + 1e-5)), lat = normalize(cross(vec3(0.0, 1.0, 0.0), fp)); float drift = uFlow.y / max(length(uFlow.xz), 0.25), h3 = uHot * uHot;
   float flick = 0.86 + 0.28 * n3(vec3(uTime * 0.9, 0.3, 0.7));
   for (int i = 0; i < uSteps; i++) {
     float te = tc + D * tan(mix(a0, a1, float(i + 1) / float(uSteps))), dt = te - tp, t = tp + dt * jit; tp = te;
@@ -211,13 +211,13 @@ void main() {
     float halo = exp(-o2 / 3.0) * smoothstep(-1.15, 0.1, face) * graze * graze * (0.4 + 1.0 * big); e += vec3(1.0, 0.36, 0.40) * halo * 0.095;
     // torn off the skirt and flap roots, drawn out down the wake and breaking up
     float bk = max(-dot(p, fp), 0.0), ry = p.y + 1.5 + bk * (drift + 0.32), n1 = n3(vec3(p.x / 5.0, p.y / 5.0, (p.z + uTime * 44.0) / 9.0)), n2 = n3(vec3(p.x / 1.7, p.y / 1.7, (p.z + uTime * 60.0) / 3.6));
-    float rib = exp(-pow(ry / (1.2 + bk * 0.10), 2.0)) * exp(-pow(dot(p, lat) / (3.4 + bk * 0.10), 2.0)) * exp(-bk / 8.0) * smoothstep(5.5, 1.5, dot(p, fp)) * smoothstep(40.0, 16.0, bk) * smoothstep(-60.0, -34.0, p.y) * smoothstep(-3.0, 2.0, bk + 3.0 * front) * smoothstep(0.34 + bk * 0.006, 0.8, n1 * 0.6 + n2 * 0.4 + 0.12);
-    float wake = exp(-pow(dot(p, lat) / (5.4 + bk * 0.07), 2.0)) * exp(-bk / 26.0) * smoothstep(3.5, 11.0, bk) * smoothstep(60.0, 30.0, bk) * smoothstep(0.30, 0.95, n3(vec3(p.xy / 15.0, (p.z + uTime * 44.0) / 34.0))) * ax; // only broad forms: this far out the march is coarse
+    float rib = exp(-sq(ry / (1.2 + bk * 0.10))) * exp(-sq(dot(p, lat) / (3.4 + bk * 0.10))) * exp(-bk / 8.0) * smoothstep(5.5, 1.5, dot(p, fp)) * smoothstep(40.0, 16.0, bk) * smoothstep(-60.0, -34.0, p.y) * smoothstep(-3.0, 2.0, bk + 3.0 * front) * smoothstep(0.34 + bk * 0.006, 0.8, n1 * 0.6 + n2 * 0.4 + 0.12);
+    float wake = exp(-sq(dot(p, lat) / (5.4 + bk * 0.07))) * exp(-bk / 26.0) * smoothstep(3.5, 11.0, bk) * smoothstep(60.0, 30.0, bk) * smoothstep(0.30, 0.95, n3(vec3(p.xy / 15.0, (p.z + uTime * 44.0) / 34.0))) * ax; // only broad forms: this far out the march is coarse
     e *= ax; // the sheet ends with the hull; what trails from it does not
     e += vec3(1.0, 0.44, 0.40) * rib * 0.16 + vec3(1.0, 0.36, 0.50) * wake * 0.085;
     L += e * h3 * dt; od += (k1 * 0.05 + k2 * 0.003) * ax * h3 * dt;
   }
-  oCol = vec4(L * flick * uGain, 1.0 - exp(-od));
+  oCol = safe(vec4(L * flick * uGain, 1.0 - exp(-od)));
 }`;
 
 export class UltraPlasma extends Carried {
@@ -242,7 +242,7 @@ void main() {
     if (uCone > 0.01) {
       // air expanding past the grid fins drops below its dew point in a skirt that snaps shut behind
       float y = p.y - 61.5, rs = 4.9 + max(y, 0.0) * 0.62, w = n3(vec3(p.xz / 5.0, (p.y - uTime * 60.0) / 9.0)), w2 = n3(vec3(p.xz / 1.6 + 0.3, (p.y - uTime * 85.0) / 5.0)), g = 0.5 + 0.5 * n3(vec3(p.xz / 13.0, uTime * 2.3));
-      d += uCone * g * exp(-pow((r - rs) / (0.45 + max(y, 0.0) * 0.16), 2.0)) * smoothstep(-0.6, 2.0, y) * smoothstep(10.0, 1.5, y + (w - 0.5) * 11.0) * smoothstep(0.30, 0.78, w * 0.6 + w2 * 0.4) * 0.30;
+      d += uCone * g * exp(-sq((r - rs) / (0.45 + max(y, 0.0) * 0.16))) * smoothstep(-0.6, 2.0, y) * smoothstep(10.0, 1.5, y + (w - 0.5) * 11.0) * smoothstep(0.30, 0.78, w * 0.6 + w2 * 0.4) * 0.30;
     }
     if (uTrail > 0.01 && p.y > 62.0) {
       // vortices off the fin tips, winding slowly as they stretch away

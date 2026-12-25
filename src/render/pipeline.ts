@@ -6,6 +6,7 @@ import {
 } from 'three';
 import { buildLuts, transmittance, type Luts } from './luts.ts';
 import { GROUND, SKY_COMMON, SKY_MAIN } from './sky.glsl.ts';
+import { SAFE } from './safe.glsl.ts';
 import { STEAM_GLSL, STEAM_MIN, STEAM_SIZE } from './steam.ts';
 import { UltraPost } from './ultra/post.ts';
 import { GpuClock, Pace } from './ultra/pace.ts';
@@ -201,7 +202,7 @@ void main() {
 
 const CLOUD_RESOLVE = /* glsl */ `
 precision highp float;
-${RAY}
+${SAFE}${RAY}
 in vec2 vUv;
 layout(location = 0) out vec4 oCol;
 layout(location = 1) out vec4 oDist;
@@ -211,10 +212,10 @@ uniform vec3 uCamDelta;
 uniform float uBlend;
 uniform vec2 uPx;
 void main() {
-  vec4 c = textureLod(tRaw, vUv, 0.0); float d = textureLod(tRawD, vUv, 0.0).r;
+  vec4 c = safe(textureLod(tRaw, vUv, 0.0)); float d = textureLod(tRawD, vUv, 0.0).r;
   vec4 mn = c, mx = c, mean = vec4(0.0); float dw = 0.0, ds = 0.0;
   for (int y = -1; y <= 1; y++) for (int x = -1; x <= 1; x++) {
-    vec2 o = vUv + vec2(x, y) * uPx; vec4 s = textureLod(tRaw, o, 0.0);
+    vec2 o = vUv + vec2(x, y) * uPx; vec4 s = safe(textureLod(tRaw, o, 0.0));
     mn = min(mn, s); mx = max(mx, s); mean += s / 9.0;
     float a = s.a + 1e-4; ds += textureLod(tRawD, o, 0.0).r * a; dw += a;
   }
@@ -224,7 +225,7 @@ void main() {
   vec2 h = q.xy / q.w * 0.5 + 0.5;
   float ok = q.w > 0.0 && all(greaterThan(h, vec2(0.0))) && all(lessThan(h, vec2(1.0))) ? uBlend : 0.0;
   vec4 e = (mx - mn) * 0.35;
-  vec4 hist = clamp(textureLod(tHist, h, 0.0), mn - e, mx + e);
+  vec4 hist = clamp(safe(textureLod(tHist, h, 0.0)), mn - e, mx + e);
   oCol = mix(mix(c, mean, 0.5), hist, ok);
   oDist = vec4(d, textureLod(tRawD, vUv, 0.0).g, 0.0, 1.0);
 }`;
@@ -242,7 +243,7 @@ uniform float uMip;
 void main() {
   vec3 rd = viewRay(vUv);
   float muUp = dot(rd, uUp);
-  vec4 mesh = textureLod(tMesh, vUv, 0.0);
+  vec4 mesh = safe(textureLod(tMesh, vUv, 0.0));
   float jit = fract(ign(gl_FragCoord.xy) + uFrame * 0.61803399);
   vec4 cloud = textureLod(tCloud, vUv, 0.0); float tc = textureLod(tCloudD, vUv, 0.0).r * 1000.0;
   float tg = groundHit(muUp);
@@ -292,9 +293,9 @@ void main() {
     col = col * (1.0 - mesh.a) + mesh.rgb * T + L * mesh.a;
   }
 #ifdef ULTRA
-  oCol = vec4(min(col, vec3(6000.0)), 0.0); // alpha gathers the exhaust's coverage from here
+  oCol = vec4(min(safe(col), vec3(6000.0)), 0.0); // alpha gathers the exhaust's coverage from here
 #else
-  oCol = vec4(min(col, vec3(6000.0)), 1.0);
+  oCol = vec4(min(safe(col), vec3(6000.0)), 1.0);
 #endif
 }`;
 
@@ -332,14 +333,15 @@ void main() {
   if (tg > 0.0) L += T * shadeGround(rd, tg, g, vec2(s, 0.0), vec2(0.0, s), true);
   float cov = tg > 0.0 ? 0.0 : uCover * 0.35 * smoothstep(0.02, 0.3, muUp) * step(uAlt, C_BOT);
   L = mix(L, uSunE * (multiAt(1500.0, dot(uUp, uSun)) * 2.0 + 0.05 * max(uSun.y, 0.0)), cov);
-  oCol = vec4(min(L, vec3(60.0)), 1.0);
+  oCol = vec4(min(safe(L), vec3(60.0)), 1.0);
 }`;
 
 const DOWN = /* glsl */ `
 precision highp float;
+${SAFE}
 in vec2 vUv; out vec4 oCol;
 uniform sampler2D tSrc; uniform vec2 uPx; uniform float uFirst;
-vec3 s(vec2 o) { vec3 c = textureLod(tSrc, vUv + o * uPx, 0.0).rgb; if (uFirst > 0.5) c /= 1.0 + max(c.r, max(c.g, c.b)) * 0.012; return c; }
+vec3 s(vec2 o) { vec3 c = textureLod(tSrc, vUv + o * uPx, 0.0).rgb; if (uFirst > 0.5) c = safe(c), c /= 1.0 + max(c.r, max(c.g, c.b)) * 0.012; return c; }
 void main() {
   vec3 a = s(vec2(-1, -1)) + s(vec2(1, -1)) + s(vec2(-1, 1)) + s(vec2(1, 1));
   vec3 b = s(vec2(-2, -2)) + s(vec2(2, -2)) + s(vec2(-2, 2)) + s(vec2(2, 2));
@@ -361,6 +363,7 @@ void main() {
 
 const FINAL = /* glsl */ `
 precision highp float;
+${SAFE}
 in vec2 vUv; out vec4 oCol;
 uniform sampler2D tHdr, tBloom;
 uniform vec3 uWB;
@@ -396,7 +399,7 @@ vec3 punch(vec3 c) {
 float n1(vec2 p) { return fract(sin(dot(p, vec2(12.9898, 78.233))) * 43758.5453); }
 void main() {
   vec2 uv = vUv;
-  vec3 c = textureLod(tHdr, uv, 0.0).rgb;
+  vec3 c = safe(textureLod(tHdr, uv, 0.0).rgb);
   c = mix(c, textureLod(tBloom, uv, 0.0).rgb, 0.055);
   // lens response to the sun: soft veil and a few faint ghosts
   if (uSunScr.z > 0.0) {

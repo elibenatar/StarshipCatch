@@ -107,7 +107,7 @@ void main() {
     float n1 = n3(vec3(uv / 2.6 + vJ.w * 5.0, (s - uTime * V) / 7.0)), n2 = n3(vec3(uv.yx / 0.9 + vJ.w * 9.0, (s - uTime * V) / 2.4));
     // in air the edge boils more the further it goes; in vacuum it stays smooth, with faint streaks
     float rough = uAir * smoothstep(0.02, 0.5, f), nd = length(uv) / w * (1.0 + (0.55 - n1) * 1.5 * rough + (0.5 - n2) * 0.8 * rough);
-    float d = exp(-nd * nd * 1.7) * pow(${R0} / w, mix(1.55, 1.12, uAir)) * pow(1.0 - f, 1.6) * mix(1.0, smoothstep(0.25, 0.75, n1 * 0.6 + n2 * 0.4 + 0.25 * (1.0 - f)), 0.35 + 0.5 * rough);
+    float d = exp(-nd * nd * 1.7) * pow(${R0} / w, mix(1.55, 1.12, uAir)) * pow(max(1.0 - f, 0.0), 1.6) * mix(1.0, smoothstep(0.25, 0.75, n1 * 0.6 + n2 * 0.4 + 0.25 * (1.0 - f)), 0.35 + 0.5 * rough);
     tau += d * dt; core += d * dt * exp(-s * 1.3);
   }
   float al = 1.0 - exp(-tau * vJ.x * mix(6.0, 5.6, uAir));

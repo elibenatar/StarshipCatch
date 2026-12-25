@@ -51,7 +51,7 @@ void main() {
 #ifdef EXTREME
   float vl = veil(tIn < 0.0 ? t0 : tIn); L *= vl; T = 1.0 - (1.0 - T) * vl;
 #endif
-  oCol = vec4(L, 1.0 - T);
+  oCol = safe(vec4(L, 1.0 - T));
 }`;
 
 const MIST = /* glsl */ `
@@ -75,8 +75,8 @@ void main() {
     if (uCone > 0.01) for (int k = 0; k < 2; k++) {
       // damp air condenses in the low pressure behind each shoulder, up to a sharp shock
       float y0 = k == 0 ? uShoulder : 65.0, s = y0 - p.y, len = k == 0 ? 24.0 : 11.0; if (s < 0.0 || s > len) continue;
-      float x = s / len, rim = 4.6 + 5.2 * sqrt(x) * (k == 0 ? 1.0 : 0.7), v = n3(vec3(n * 1.3, s / 7.0 - uTime * 1.5)) * 0.6 + n3(vec3(n * 4.0, s / 2.0 - uTime * 3.0)) * 0.4;
-      d += exp(-pow((r - rim) / (0.5 + 1.6 * x), 2.0)) * smoothstep(0.0, 0.3, x) * smoothstep(1.0, 0.55, x + (v - 0.5) * 0.7) * uCone * smoothstep(0.30, 0.75, v) * 0.42;
+      float x = s / len, rim = 4.6 + 5.2 * sqrt(max(x, 0.0)) * (k == 0 ? 1.0 : 0.7), v = n3(vec3(n * 1.3, s / 7.0 - uTime * 1.5)) * 0.6 + n3(vec3(n * 4.0, s / 2.0 - uTime * 3.0)) * 0.4;
+      d += exp(-sq((r - rim) / (0.5 + 1.6 * x))) * smoothstep(0.0, 0.3, x) * smoothstep(1.0, 0.55, x + (v - 0.5) * 0.7) * uCone * smoothstep(0.30, 0.75, v) * 0.42;
     }
     if (d <= 0.001) continue;
     float lit = 0.5 + 0.5 * dot(vec3(n.x, 0.0, n.y), uSunB); lit = mix(0.12, 1.0, lit * lit);
@@ -86,7 +86,7 @@ void main() {
 #ifdef EXTREME
   float vl = veil(t0); L *= vl; T = 1.0 - (1.0 - T) * vl;
 #endif
-  oCol = vec4(L, 1.0 - T);
+  oCol = safe(vec4(L, 1.0 - T));
 }`;
 
 const one = new Vector3(1, 1, 1);

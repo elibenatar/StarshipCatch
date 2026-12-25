@@ -206,6 +206,7 @@ export class Sim {
     s.setMode('up');
     s.pos.set(TOWER.catchX, TOWER.railY - 0.2 - s.spec.catchY + s.com, 0);
     s.other.pos.set(0, 5e6, 0);
+    s.refresh(); // or it would still glow from the re-entry it was made in
     for (let i = 0; i < 400; i++) s.tower.update(1 / 60, true, TOWER.catchX, 0, s.spec.radius);
     s.t = 100; s.events.length = 0;
     return s;

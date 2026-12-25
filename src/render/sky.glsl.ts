@@ -1,4 +1,5 @@
 import { ATM } from './luts.ts';
+import { SAFE } from './safe.glsl.ts';
 const f = (x: number) => { const s = x.toExponential(6); return s.includes('.') ? s : s.replace('e', '.0e'); };
 const v3 = (a: number[]) => `vec3(${a.map(f).join(',')})`;
 
@@ -6,6 +7,7 @@ const v3 = (a: number[]) => `vec3(${a.map(f).join(',')})`;
 export const SKY_COMMON = /* glsl */ `
 precision highp float;
 precision highp sampler3D;
+${SAFE}
 #define PI 3.14159265
 #define R_E ${f(ATM.R)}
 #define H_TOP ${f(ATM.top)}
@@ -391,14 +393,14 @@ vec3 shadeGround(vec3 rd, float t, vec2 g, vec2 gx, vec2 gy, bool rough) {
     vec3 wn = normalize(up + gE * w.x + gS * w.y);
     vec3 v = -rd;
     float nv = max(dot(wn, v), 0.03);
-    float fres = 0.02 + 0.98 * pow(1.0 - nv, 5.0);
+    float fres = 0.02 + 0.98 * pow(max(1.0 - nv, 0.0), 5.0);
     fres *= mix(mix(0.62, 1.0, ripple), 0.92, 1.0 - open); // unresolved waves tilt towards the viewer at grazing angles
     vec3 rdir = reflect(rd, wn); rdir += gU * (abs(dot(rdir, gU)) - dot(rdir, gU));
     vec3 refl = skyMirror(rdir, mu) * mix(0.8, 1.0, shadow);
     vec3 h = normalize(v + uSun);
     float a2 = mix(0.0035, mix(0.018, 0.006, ripple), open), nh = max(dot(wn, h), 0.0);
     float dd = nh * nh * (a2 - 1.0) + 1.0;
-    float spec = a2 / (PI * dd * dd) * 0.25 / max(nv, 0.15) * (0.02 + 0.98 * pow(1.0 - max(dot(v, h), 0.0), 5.0));
+    float spec = a2 / (PI * dd * dd) * 0.25 / max(nv, 0.15) * (0.02 + 0.98 * pow(max(1.0 - max(dot(v, h), 0.0), 0.0), 5.0));
     alb *= mix(0.62, 1.0, open);
     vec3 body = alb * (sunL * max(mu, 0.0) + amb) / PI;
     vec3 wc = body * (1.0 - fres) + refl * fres + sunL * spec * max(mu, 0.0);
@@ -454,8 +456,8 @@ vec3 stars(vec3 d) {
   float lat = dot(d, G); vec3 e1 = normalize(cross(G, vec3(0.0, 1.0, 0.0))), e2 = cross(G, e1); float lon = atan(dot(d, e2), dot(d, e1));
   vec2 g = vec2(lon * 0.55, lat * 1.6);
   float n1 = textureLod(tNoise, g * 0.9, 0.0).r, n2 = textureLod(tNoise, g * 3.1 + 0.4, 0.0).g, n3 = textureLod(tNoise, g * vec2(1.4, 5.0) + 0.7, 0.0).b;
-  float core = 0.45 + 0.55 * exp(-pow(abs(lon) * 0.8, 2.0)), band = exp(-pow(lat / (0.13 + 0.07 * core), 2.0)) * core;
-  float dust = smoothstep(0.42, 0.72, n3 * 0.7 + n2 * 0.4) * exp(-pow((lat - 0.015) / 0.055, 2.0));
+  float core = 0.45 + 0.55 * exp(-sq(abs(lon) * 0.8)), band = exp(-sq(lat / (0.13 + 0.07 * core))) * core;
+  float dust = smoothstep(0.42, 0.72, n3 * 0.7 + n2 * 0.4) * exp(-sq((lat - 0.015) / 0.055));
   vec3 way = mix(vec3(0.62, 0.72, 1.0), vec3(1.0, 0.82, 0.62), core) * band * (0.35 + 1.1 * n1 * n2 * 2.0) * (1.0 - 0.85 * dust) * 0.0011;
   float crowd = 1.0 + band * 1.6;
   return ((starLayer(d, 150.0, 0.9972, 0.34) + starLayer(d, 260.0, 1.0 - 0.0075 * crowd, 0.060)) + way * 6.0) * max(uNight, 0.3 * smoothstep(30000.0, 70000.0, uAlt));
