@@ -1,5 +1,5 @@
 import { Vector3 } from 'three';
-import { EARTH_SPIN, MU, R_EARTH } from './world.ts';
+import { EARTH_SPIN, latLon, MU, R_EARTH } from './world.ts';
 
 /**
  * Orbits. The simulation lives in a frame that turns with the Earth; here states are moved to one that does not, centred
@@ -25,6 +25,12 @@ export function fromInertial(s: State, t: number, pos: Vector3, vel: Vector3): v
 }
 /** How far the ground turns in dt, as an axis and angle; a vehicle holding still in space turns the other way. */
 export const spin = (dt: number) => ({ axis: AXIS, angle: OMEGA * dt });
+
+/** The Earth's axes in the tower's frame: north, and the points on the equator at 0 and 90 degrees east. */
+export function earthAxes() {
+  const north = AXIS.clone(), lon0 = new Vector3(0, 1, 0).addScaledVector(north, -north.y).normalize().applyAxisAngle(north, -latLon(new Vector3()).lon);
+  return { north, lon0, lon90: new Vector3().crossVectors(north, lon0) };
+}
 
 export interface Orbit {
   /** Semi-major axis, m; negative when escaping. */

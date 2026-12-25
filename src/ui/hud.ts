@@ -50,7 +50,7 @@ export class Hud {
     this.ownDots = [...$('own-eng').querySelectorAll<SVGElement>('.en')];
     const rows: [string, string, 'text' | 'bar'][] = b
       ? [['Speed', 'o-speed', 'text'], ['Altitude', 'o-alt', 'text']]
-      : s.ascending ? [['High point', 'w-apo', 'text'], ['Low point', 'w-peri', 'text'], ['Speed to add', 'w-dv', 'text'], ['Load', 'w-g', 'text'], ['Super Heavy', 'w-mate', 'text']]
+      : s.ascending ? [['High point', 'w-apo', 'text'], ['Low point', 'w-peri', 'text'], ['Speed to add', 'w-dv', 'text'], ['Load', 'w-g', 'text'], ['Super Heavy', 'w-mate', 'text'], ['Satellites', 'w-sats', 'text']]
       : [['Angle of attack', 'aoa', 'text'], ['Mach', 'mach', 'text'], ['Load', 'gload', 'text'], ['Heating', 'heat', 'bar'], ['Heat shield', 'shield', 'bar']];
     const dl = $('second'); dl.replaceChildren();
     const head = document.createElement('dd'); head.className = 'head'; head.id = 'o-head'; head.textContent = !b ? (s.ascending ? 'To orbit' : 'Re-entry') : s.stacked ? 'Starship, on top' : 'Starship, to orbit'; dl.append(head);
@@ -126,7 +126,7 @@ export class Hud {
     } else if (s.ascending) {
       const o = s.orbit(), g = insertion(s).gap, m = s.mate;
       set('w-apo', km(o.apo)); set('w-peri', km(o.peri)); set('w-dv', s.orbitAt >= 0 ? 'None' : `${Math.round(Math.max(g, 0)).toLocaleString('en-US')} m/s`); set('w-g', `${s.gLoad.toFixed(1)} g`);
-      set('o-head', s.orbitAt >= 0 ? 'In orbit' : 'To orbit'); set('w-mate', !m ? '' : m.outcome === 'caught' ? 'Caught' : m.finished ? 'Lost' : m.alt > 45e3 || m.vs > 0 ? 'Flying home' : m.ignited ? 'Landing burn' : 'Falling to the tower');
+      set('w-sats', `${s.payload?.left ?? 0} aboard`); set('o-head', s.orbitAt >= 0 ? 'In orbit' : 'To orbit'); set('w-mate', !m ? '' : m.outcome === 'caught' ? 'Caught' : m.finished ? 'Lost' : m.alt > 45e3 || m.vs > 0 ? 'Flying home' : m.ignited ? 'Landing burn' : 'Falling to the tower');
     } else {
       set('aoa', `${((s.mode === 'belly' ? s.aoa : Math.acos(clamp(new Vector3(0, 1, 0).applyQuaternion(s.q).dot(s.va) / Math.max(s.va.length(), 1), -1, 1))) / DEG).toFixed(0)}°`);
       set('mach', s.mach.toFixed(s.mach < 10 ? 1 : 0)); set('gload', `${s.gLoad.toFixed(1)} g`);
@@ -255,7 +255,8 @@ export class Hud {
   // --- coaching -----------------------------------------------------------------------------------
 
   private orbitHint(s: Sim): string {
-    if (s.orbitAt >= 0) return s.mate && !s.mate.finished ? 'In orbit. Time warp opens up once Super Heavy is home' : 'In orbit. Press . to speed up time, M for the map, Esc for the menu';
+    const y = s.payload!;
+    if (s.orbitAt >= 0) return y.busy ? (y.done ? 'All away. The door is closing' : 'Press V for the payload camera, and again to ride along on a satellite') : !y.done ? 'In orbit. Press Space to open the payload door' : s.mate && !s.mate.finished ? 'All satellites are away. Time warp opens up once Super Heavy is home' : 'All satellites are away. Press . to speed up time, M for the map';
     const g = insertion(s), o = s.orbit();
     if (!s.ignited) return s.prop <= 0 ? 'Out of propellant, short of orbit' : o.peri > -200e3 ? 'Not quite an orbit. Light the engines again with Z' : 'Engines are off. Press Z';
     if (g.done || o.peri > TARGET.alt - 12e3) return 'That is an orbit. Cut the engines with X';

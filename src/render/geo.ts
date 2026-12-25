@@ -43,7 +43,8 @@ export class Builder {
 }
 
 /** Surface of revolution about y from [radius, y] pairs, with smooth normals along gentle bends only. */
-export function lathe(profile: [number, number][], seg = 96, crease = 0.5): BufferGeometry {
+/** skip leaves out the face between profile points i and i + 1 at step j round, for an opening. */
+export function lathe(profile: [number, number][], seg = 96, crease = 0.5, skip?: (i: number, j: number) => boolean): BufferGeometry {
   const pos: number[] = [], nor: number[] = [], uv: number[] = [], idx: number[] = [];
   const n = profile.length;
   const segN = profile.slice(1).map(([r, y], i) => {
@@ -64,7 +65,7 @@ export function lathe(profile: [number, number][], seg = 96, crease = 0.5): Buff
       pos.push(r0 * s, y0, r0 * c, r1 * s, y1, r1 * c);
       nor.push(n0[0] * s, n0[1], n0[0] * c, n1[0] * s, n1[1], n1[0] * c);
       uv.push(j / seg, y0, j / seg, y1);
-      if (j < seg) { const k = base + j * 2; idx.push(k, k + 2, k + 1, k + 1, k + 2, k + 3); }
+      if (j < seg && !skip?.(i, j)) { const k = base + j * 2; idx.push(k, k + 2, k + 1, k + 1, k + 2, k + 3); }
     }
   }
   const g = new BufferGeometry();

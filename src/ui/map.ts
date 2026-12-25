@@ -1,18 +1,17 @@
 import { Vector3 } from 'three';
-import { orbit, spin, toInertial } from '../sim/orbit.ts';
+import { earthAxes, orbit, spin, toInertial } from '../sim/orbit.ts';
 import { TARGET } from '../sim/insertion.ts';
 import type { Sim } from '../sim/sim.ts';
-import { DEG, EARTH_SPIN, latLon, R_EARTH } from '../sim/world.ts';
+import { DEG, R_EARTH } from '../sim/world.ts';
 import { LAND } from './land.ts';
 
-const AXIS = EARTH_SPIN.clone().normalize();
 const km = (m: number) => `${m < 0 ? '−' : ''}${Math.abs(m / 1000) < 1000 ? Math.abs(m / 1000).toFixed(0) : Math.round(Math.abs(m) / 1000).toLocaleString('en-US')} km`;
 
 // coastlines as directions in the tower's axes, worked out once
 let coast: Vector3[][] | null = null;
 function shores(): Vector3[][] {
   if (coast) return coast;
-  const north = AXIS, home = latLon(new Vector3()), zero = new Vector3(0, 1, 0).addScaledVector(north, -north.y).normalize().applyAxisAngle(north, -home.lon), east = new Vector3().crossVectors(north, zero);
+  const { north, lon0: zero, lon90: east } = earthAxes();
   return coast = LAND.map((r) => { const o: Vector3[] = []; for (let i = 0; i < r.length; i += 2) { const lo = (r[i] / 4) * DEG, la = (r[i + 1] / 4) * DEG; o.push(new Vector3().addScaledVector(zero, Math.cos(la) * Math.cos(lo)).addScaledVector(east, Math.cos(la) * Math.sin(lo)).addScaledVector(north, Math.sin(la))); } return o; });
 }
 

@@ -5,6 +5,7 @@ import { DT, Sim, type SimEvent } from './sim/sim.ts';
 import { Autopilot } from './sim/autopilot.ts';
 import { Flight } from './sim/flight.ts';
 import { TARGET } from './sim/insertion.ts';
+import { BAY } from './sim/payload.ts';
 import { scoreOrbit, type CatchReport } from './sim/score.ts';
 import type { FuelMargin, VehicleKind } from './sim/specs.ts';
 import type { WindLevel } from './sim/world.ts';
@@ -35,7 +36,7 @@ function savedSetup(): Partial<Setup> {
 
 const CONTROLS: [string, string[]][] = [
   ['Pitch and yaw', ['W', 'A', 'S', 'D']], ['Roll', ['Q', 'E']], ['Throttle up, down', ['Shift', 'Ctrl']], ['Full throttle, cut engines', ['Z', 'X']],
-  ['Engine groups', ['1', '2', '3']], ['Hot staging', ['Space']], ['SAS modes', ['4', '…', '8']], ['SAS, RCS on or off', ['T', 'R']],
+  ['Engine groups', ['1', '2', '3']], ['Hot staging, payload', ['Space']], ['SAS modes', ['4', '…', '8']], ['SAS, RCS on or off', ['T', 'R']],
   ['Autopilot on or off', ['`']], ['HUD Assist on or off', ['B']], ['Time warp', [',', '.']], ['Change camera, recentre', ['V', 'C']], ['Orbit and zoom', ['Drag', 'Scroll']], ['Pause, restart', ['Esc', 'Backspace']], ['Hide display, map', ['H', 'M']], ['Performance readout', ['F2']],
 ];
 
@@ -166,6 +167,7 @@ class Game {
   }
 
   toMenu() {
+    this.view.globe = false;
     void this.setFull(false);
     this.ap = null; this.warp = 1;
     this.sim = this.waiting();
@@ -183,6 +185,7 @@ class Game {
     this.sim = new Sim({ scenario: craft(this.setup.scenario), launch: fromPad(this.setup.scenario), wind: this.setup.wind, fuel: this.setup.fuel, seed: this.seed });
     this.demo = this.assisted = demo; this.flight = null; this.hud.map = false; this.upFor = 0;
     this.ap = demo ? new Autopilot(this.sim) : null;
+    this.view.globe = this.setup.scenario === 'orbit'; if (this.view.globe) void this.pipe.loadGlobe();
     this.view.setTime(this.setup.tod); this.view.reset(this.sim);
     this.cams.reset(); this.pipe.cutHistory();
     this.hud.build(this.sim); this.hud.visible = true; this.hud.guidance = this.setup.guidance; this.hud.assist = this.cams.assist = this.aided = this.setup.assist;
@@ -261,7 +264,7 @@ class Game {
       if (this.ap) this.ap.update(); else { s.input.viewAz = this.cams.viewAz; this.input.update(dt, s); }
       this.advance(dt * this.warp);
       this.events(); s = this.sim;
-      if (s.orbitAt >= 0 && !this.shown && (this.upFor += dt) > 7) { this.shown = true; this.warp = 1; this.results(); }
+      if (s.orbitAt >= 0 && !this.shown && s.payload!.done && !s.payload!.busy && (this.upFor += dt) > 5) { this.shown = true; this.warp = 1; this.results(); }
       if (s.finished && !this.shown && s.t - s.endT > (s.outcome === 'caught' ? 3.2 : 4)) { this.shown = true; this.results(); }
     }
     const simDt = this.state === 'pause' ? 0 : dt * (flying ? Math.min(this.warp, 8) : 1);
@@ -308,12 +311,12 @@ class Game {
 
   private results() {
     const s = this.sim, up = s.orbitAt >= 0, box = $('r-score'); let r: CatchReport | null = s.report;
-    if (up) { const o = s.orbit(), b = s.mate; r = scoreOrbit({ peri: o.peri, apo: o.apo, target: TARGET.alt, propLeft: s.prop, wind: s.wind.level, fuel: s.fuel, booster: !b ? 'lost' : b.finished ? b.outcome : null }); }
+    if (up) { const o = s.orbit(), b = s.mate; r = scoreOrbit({ peri: o.peri, apo: o.apo, target: TARGET.alt, propLeft: s.prop, wind: s.wind.level, fuel: s.fuel, booster: !b ? 'lost' : b.finished ? b.outcome : null, sats: s.payload!.out.length, of: BAY.count }); }
     $('r-stay').hidden = !up; $('r-again').classList.toggle('main', !up);
     const booster = s.spec.kind === 'booster';
     box.replaceChildren();
     if (r) {
-      $('r-title').textContent = up ? 'Starship is in orbit' : booster ? 'Booster caught' : 'Starship caught';
+      $('r-title').textContent = up ? 'Mission complete' : booster ? 'Booster caught' : 'Starship caught';
       const best = store.get<Record<string, number>>('best', {}), old = best[this.setup.scenario] ?? 0;
       const fresh = !this.assisted && r.total > old;
       if (fresh) { best[this.setup.scenario] = r.total; store.set('best', best); }

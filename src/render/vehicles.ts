@@ -3,7 +3,8 @@ import { Builder, lathe, plate, type P3 } from './geo.ts';
 import { bellMat, boosterSteel, finMat, flapMat, shipHull, structure } from './materials.ts';
 import { BOOSTER, SHIP, type EngineDef } from '../sim/specs.ts';
 import type { Sim } from '../sim/sim.ts';
-import { clamp, DEG } from '../sim/world.ts';
+import { clamp, DEG, smoothstep } from '../sim/world.ts';
+import { BAY } from '../sim/payload.ts';
 import { PORTS, PORT_R, type Port } from './rcs.ts';
 
 /** Names the material's counterpart in the Ultra set. */
@@ -219,9 +220,15 @@ export function buildShip(): VehicleModel {
   const root = new Group();
   const hull = tag(shipHull(), 'ship'), fm = tag(flapMat(), 'flap'), frame = structure(new Color(0.45, 0.44, 0.43), 0.45, 0.95);
   const R = SHIP.radius;
-  const prof: [number, number][] = [[R - 0.25, 0], [R, 0.04], [R, 37.6]];
+  // an opening in the back for the payload, kept shut by a door of exactly its shape
+  const slot = [BAY.y - BAY.half, BAY.y + BAY.half] as const, half = Math.round((BAY.arc / Math.PI) * 80), inSlot = (j: number) => j >= 80 - half && j < 80 + half;
+  const prof: [number, number][] = [[R - 0.25, 0], [R, 0.04], [R, slot[0]], [R, slot[1]], [R, 37.6]];
   for (let i = 1; i <= 40; i++) { const y = 37.6 + (SHIP.length - 37.6) * Math.sin(((i / 40) * Math.PI) / 2); prof.push([Math.max(noseR(y), 0.01), y]); }
-  root.add(mesh(lathe(prof, 160, 0.6), hull));
+  root.add(mesh(lathe(prof, 160, 0.6, (i, j) => i === 2 && inSlot(j)), hull));
+  const door = mesh(new Builder().add(lathe([[R, slot[0]], [R, slot[1]]], 160, 0.5, (_, j) => !inSlot(j))).add(lathe([[R - 0.07, slot[1]], [R - 0.07, slot[0]]], 160, 0.5, (_, j) => !inSlot(j)))
+    .add(lathe([[R - 0.07, slot[0]], [R, slot[0]]], 160, 0.5, (_, j) => !inSlot(j))).add(lathe([[R, slot[1]], [R - 0.07, slot[1]]], 160, 0.5, (_, j) => !inSlot(j))).build(), hull);
+  root.add(door);
+  const hold = mesh(lathe([[0.01, 36.2], [R - 0.3, 36.2], [R - 0.3, 31.4], [0.01, 31.4]], 96), bay()); hold.visible = false; root.add(hold);
   // the engine bay: its roof, then the inside of the skirt, listed from the centre out so that they face the engines
   const eb = new Builder().add(lathe([[0.01, 3.1], [R - 0.3, 2.9], [R - 0.25, 0]], 160)).add(lightPlug(R - 0.3, 2.9, 4.6));
   // spokes and a ring under the roof, and housings round the flap hinges
@@ -237,7 +244,7 @@ export function buildShip(): VehicleModel {
   }
   // payload door seams, lifting points and antenna covers
   for (const y of [32.4, 34.2]) for (let i = 0; i < 7; i++) { const a = Math.PI + (i - 3) * 0.27; d.box((R + 0.01) * Math.sin(a), y, (R + 0.01) * Math.cos(a), 1.22, 0.07, 0.05, a); }
-  for (let i = 0; i < 14; i++) { const a = Math.PI - 1.1 + (i % 5) * 0.55, y = 5 + i * 2.6; d.box((R + 0.05) * Math.sin(a), y, (R + 0.05) * Math.cos(a), 0.5, 0.36, 0.14, a); }
+  for (let i = 0; i < 14; i++) { const a = Math.PI - 1.1 + (i % 5) * 0.55, y = 5 + i * 2.6; if (i !== 11) d.box((R + 0.05) * Math.sin(a), y, (R + 0.05) * Math.cos(a), 0.5, 0.36, 0.14, a); }
   d.box(-0.9, 17, -(R + 0.1), 0.4, 30, 0.24);
   root.add(mesh(d.build(), frame));
 
@@ -280,6 +287,8 @@ export function buildShip(): VehicleModel {
     update(s) {
       const booster = s.spec.kind === 'booster';
       engines.update(booster ? 0 : s.gimbal.x * SHIP.gimbalMax, booster ? 0 : s.gimbal.z * SHIP.gimbalMax, (i) => (booster ? (s.stageClock > 0.8 ? 1 : 0) : s.engines[i].level));
+      // the door lifts clear of the hull, then slides down it
+      const open = s.payload?.door ?? 0; hold.visible = open > 0; door.position.set(0, -1.75 * smoothstep(0.25, 1, open), -0.34 * smoothstep(0, 0.25, open));
       // flaps lie folded back when upright, spread when broadside; differential folds steer
       const spread = booster ? 0.0 : clamp(1 - Math.abs(s.va.length() < 8 ? 1 : s.va.dot(this.root.userData.nose as Vector3) / s.va.length()) * 1.2, 0, 1);
       fold += (spread - fold) * 0.06;

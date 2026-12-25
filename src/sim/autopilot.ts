@@ -84,7 +84,7 @@ export class Autopilot {
   /** What it is doing, for the display. */
   get status(): string {
     const w: Record<string, string> = {
-      insertion: 'climbing to orbit', orbit: 'holding in orbit', count: 'counting down', ascent: 'climbing', maxq: 'easing through max Q',
+      insertion: 'climbing to orbit', orbit: 'holding in orbit', deploy: 'sending out the satellites', count: 'counting down', ascent: 'climbing', maxq: 'easing through max Q',
       flip: this.s.spec.kind === 'ship' ? 'flipping upright' : 'turning to burn back', boostback: 'boostback burn', coast: 'coasting', glide: 'steering the fall',
       entry: this.s.mach > 1.05 ? 'managing range' : 'bellyflop', landing: this.committed ? 'settling onto the arms' : 'landing burn',
     };
@@ -165,7 +165,7 @@ export class Autopilot {
   /** Up to the target height, round to orbital speed, and stop. */
   private toOrbit() {
     const s = this.s, I = s.input; I.pitch = I.yaw = I.roll = 0;
-    if (this.phase === 'orbit' || s.orbitAt >= 0) { this.phase = 'orbit'; if (s.ignited) s.cut(); if (s.mode !== 'pro') s.setMode('pro'); return; }
+    if (this.phase === 'orbit' || this.phase === 'deploy' || s.orbitAt >= 0) { this.phase = 'orbit'; if (s.ignited) s.cut(); if (s.mode !== 'pro') s.setMode('pro'); const y = s.payload!; if (s.orbitAt >= 0 && s.met > s.orbitAt + 8 && !y.wanted && !y.done && y.door === 0) s.stage(); this.phase = y.busy ? 'deploy' : 'orbit'; return; }
     const g = insertion(s); this.phase = 'insertion';
     if (s.mode !== 'node' || !s.sas) s.setMode('node'); if (s.group !== 3) s.setGroup(3);
     I.throttle = g.throttle; if (!s.ignited && !g.done) s.ignite();

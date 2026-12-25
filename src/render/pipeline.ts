@@ -1,6 +1,6 @@
 import {
-  AdditiveBlending, CubeCamera, CustomBlending, DepthTexture, FloatType, GLSL3, HalfFloatType, LinearFilter, LinearMipmapLinearFilter, Mesh, NearestFilter, NoBlending, OneFactor, OneMinusSrcAlphaFactor,
-  NoToneMapping, OrthographicCamera, PerspectiveCamera, PlaneGeometry, PMREMGenerator, RGBAFormat, Scene, ShaderMaterial, SphereGeometry, BackSide,
+  AdditiveBlending, CubeCamera, CustomBlending, DataTexture, DepthTexture, FloatType, GLSL3, HalfFloatType, LinearFilter, LinearMipmapLinearFilter, Mesh, NearestFilter, NoBlending, OneFactor, OneMinusSrcAlphaFactor,
+  NoToneMapping, OrthographicCamera, PerspectiveCamera, PlaneGeometry, PMREMGenerator, RepeatWrapping, RGBAFormat, Scene, ShaderMaterial, SphereGeometry, BackSide,
   Texture, Vector2, Vector3, Vector4, WebGLCubeRenderTarget, WebGLRenderer, WebGLRenderTarget, Matrix4, LinearSRGBColorSpace, PCFShadowMap,
   ZeroFactor, type IUniform,
 } from 'three';
@@ -42,7 +42,7 @@ vec3 marchLight(vec3 p, float h) {
   float od = 0.0, st = 70.0, t = 0.0;
   for (int i = 0; i < 4; i++) {
     t += st; vec3 q = p + uSun * t;
-    od += cloudDensity(q, h + uSun.y * t, 1.5 + float(i)) * st; st *= 2.0;
+    od += cloudDensity(q, h + dot(uSun, gU) * t, 1.5 + float(i)) * st; st *= 2.0;
   }
   vec3 e = vec3(exp(-od) * 0.72 + exp(-od * 0.22) * 0.24 + exp(-od * 0.05) * 0.04);
   return e;
@@ -91,8 +91,9 @@ void deck(vec3 rd, float muUp) {
   if (uAlt < C_BOT) { t0 = a.y; t1 = b.y; if (g > 0.0) return; }
   else if (uAlt > C_TOP) { if (b.y < 0.0) return; t0 = max(b.x, 0.0); t1 = a.y > 0.0 ? a.x : b.y; if (b.x < 0.0) return; }
   else { t0 = 0.0; t1 = muUp < 0.0 && a.x > 0.0 ? a.x : b.y; t1 = min(t1, 30000.0); }
-  float far = uAlt > 30000.0 ? 900000.0 : 160000.0;
+  float far = uAlt > 30000.0 ? (uGlobe > 0.5 ? 1900000.0 : 900000.0) : 160000.0;
   if (t0 > far || t1 <= t0) return;
+  anchor(uCam + rd * t0);
   t1 = min(t1, t0 + 26000.0);
   int N = uSteps;
   float span = t1 - t0, dt = span / float(N);
@@ -249,8 +250,9 @@ void main() {
   starPx = 2.0 * uTan.y / float(textureSize(tMesh, 0).y);
   if (tg > 0.0 && uAlt < -muUp * 4000.0) tg = uAlt / -muUp; // flat is more exact than round this close
 #endif
-  vec2 g = surfaceXZ(uCam + rd * max(tg, 0.0));
+  vec2 g = mapXZ(uCam + rd * max(tg, 0.0));
   vec2 gx = dFdx(g), gy = dFdy(g);
+  anchor(uCam + rd * max(tg, 0.0));
 #ifdef ULTRA
   groundMip = uMip; gx *= uMip; gy *= uMip; // resolve for the screen, not for the smaller size this is drawn at
 #endif
@@ -263,7 +265,7 @@ void main() {
     // ice cloud, seen from below against the sky or from above against the ground
     vec2 ci = shell(muUp, 9000.0); float tci = uAlt < 9000.0 ? (tg > 0.0 ? -1.0 : ci.y) : ci.x;
     if (tci > 0.0 && tci < 400000.0) {
-      float ca = cirrus((uCam + rd * tci).xz) * (1.0 - smoothstep(150000.0, 400000.0, tci)) * (uAlt < 9000.0 ? 1.0 : 0.55);
+      float ca = cirrus(flatXZ(uCam + rd * tci)) * (1.0 - smoothstep(150000.0, 400000.0, tci)) * (uAlt < 9000.0 ? 1.0 : 0.55);
       float cm = dot(uUp, uSun); vec3 cl = uSunE * (transTo(9000.0, cm) * (hg(dot(rd, uSun), 0.7) * 1.4 + 0.10) + multiAt(9000.0, cm) * 1.6);
       bg = mix(bg, cl, ca);
     }
@@ -323,7 +325,7 @@ void main() {
   vec3 rd = normalize(vDir);
   float muUp = dot(rd, uUp);
   float tg = groundHit(muUp);
-  vec2 g = surfaceXZ(uCam + rd * max(tg, 0.0));
+  vec2 g = mapXZ(uCam + rd * max(tg, 0.0)); anchor(uCam + rd * max(tg, 0.0));
   vec3 T = vec3(1.0);
   vec3 L = marchAir(rd, muUp, tg > 0.0 ? tg : 1e9, 10, 0.5, vec4(0.0), 0.0, T);
   float s = max(tg, 1.0) * 0.03;
@@ -485,7 +487,7 @@ export class Pipeline {
       uTime: { value: 0 }, uNight: { value: 0 }, uCover: { value: 0.5 }, uCloudDrift: { value: new Vector2() },
       uFirePos: { value: v() }, uFireCol: { value: v() }, uFrame: { value: 0 }, uPad: { value: 0 }, uHaze: { value: 1 }, uBank: { value: 0 },
       tSteam: { value: null }, uSMin: { value: STEAM_MIN }, uSSize: { value: STEAM_SIZE }, uSteamOn: { value: 0 }, tXA: { value: blank },
-      tL0: { value: blank }, tL1: { value: blank }, tL2: { value: blank }, tM0: { value: blank }, tM1: { value: blank }, tM2: { value: blank },
+      tL0: { value: blank }, tL1: { value: blank }, tL2: { value: blank }, tM0: { value: blank }, tM12: { value: blank }, tGlobe: { value: blank }, uGlobe: { value: 0 }, uPole: { value: v() }, uLon0: { value: v() }, uLon90: { value: v() },
       uRight: { value: v() }, uUpV: { value: v() }, uFwd: { value: v() }, uTan: { value: new Vector2(1, 1) },
     };
     this.fxu = {
@@ -561,10 +563,36 @@ export class Pipeline {
     this.renderer.initTexture(t);
     this.tiles[n] = t;
   }
+  /** Two masks need two channels each, so they share one texture: shaders only get sixteen. */
+  private async maskPair(step: () => void) {
+    const [far, near] = await Promise.all(['l2_mask', 'l1_mask'].map(async (n) => {
+      const r = await fetch(`${this.base}terrain/${n}.jpg`); if (!r.ok) throw new Error(`Terrain ${n}: ${r.status}`);
+      const b = await createImageBitmap(await r.blob(), { premultiplyAlpha: 'none', colorSpaceConversion: 'none' }), c = new OffscreenCanvas(b.width, b.height), x = c.getContext('2d', { willReadFrequently: true })!; x.drawImage(b, 0, 0); step(); return x.getImageData(0, 0, b.width, b.height);
+    }));
+    const d = new Uint8Array(far.data.length); for (let i = 0; i < d.length; i += 4) { d[i] = far.data[i]; d[i + 1] = far.data[i + 1]; d[i + 2] = near.data[i]; d[i + 3] = near.data[i + 1]; }
+    const t = new DataTexture(d, far.width, far.height); t.minFilter = LinearMipmapLinearFilter; t.magFilter = LinearFilter; t.generateMipmaps = true; t.anisotropy = 16; t.needsUpdate = true;
+    this.renderer.initTexture(t); this.u.tM12.value = t;
+  }
+
+  private globeAt = '';
+  /** The rest of the Earth, fetched only for flights that leave. Sharper on Ultra. */
+  async loadGlobe() {
+    const size = this.ultra ? 'full' : 'half'; if (this.globeAt === size || this.globeAt === 'full') return;
+    try {
+      const r = await fetch(`${this.base}terrain/globe.jpg`); if (!r.ok) throw new Error(`Globe: ${r.status}`);
+      const o = { premultiplyAlpha: 'none', colorSpaceConversion: 'none' } as const, big = size === 'full' && this.renderer.capabilities.maxTextureSize >= 8192;
+      const t = new Texture(await createImageBitmap(await r.blob(), big ? o : { ...o, resizeWidth: 4096, resizeHeight: 2048, resizeQuality: 'high' }) as unknown as HTMLImageElement);
+      t.flipY = false; t.wrapS = RepeatWrapping; t.anisotropy = 16; t.generateMipmaps = true; t.minFilter = LinearMipmapLinearFilter; t.needsUpdate = true; this.renderer.initTexture(t);
+      const old = this.u.tGlobe.value as Texture; this.u.tGlobe.value = t; if (this.globeAt) old.dispose(); this.globeAt = size;
+    } catch (e) { console.error(e); }
+  }
+  /** Show the whole Earth, once it has arrived. */
+  setGlobe(on: boolean) { this.u.uGlobe.value = on && this.globeAt ? 1 : 0; }
+
   /** Extreme uses a winter pass near the pad, with wetness and vegetation maps, fetched only when chosen. */
   private bindTiles() {
     const t = this.tiles, x = this.extreme && t.x0 && t.x0_mask && t.x0_aux, u = this.u;
-    for (const [k, n] of [['tL0', x ? 'x0' : 'l0'], ['tM0', x ? 'x0_mask' : 'l0_mask'], ['tL1', 'l1'], ['tM1', 'l1_mask'], ['tL2', 'l2'], ['tM2', 'l2_mask'], ['tXA', 'x0_aux']]) if (t[n]) u[k].value = t[n];
+    for (const [k, n] of [['tL0', x ? 'x0' : 'l0'], ['tM0', x ? 'x0_mask' : 'l0_mask'], ['tL1', 'l1'], ['tL2', 'l2'], ['tXA', 'x0_aux']]) if (t[n]) u[k].value = t[n];
   }
   private async loadExtra() {
     try { await Promise.all(['x0', 'x0_mask', 'x0_aux'].map((n) => this.tile(n))); this.bindTiles(); } catch (e) { console.error(e); }
@@ -572,9 +600,9 @@ export class Pipeline {
 
   async loadTerrain(base: string, onProgress: (f: number) => void) {
     this.base = base;
-    const names = ['l0', 'l1', 'l2', 'l0_mask', 'l1_mask', 'l2_mask'];
-    let done = 0;
-    await Promise.all(names.map(async (n) => { await this.tile(n); onProgress(++done / names.length); }));
+    const names = ['l0', 'l1', 'l2', 'l0_mask'], all = names.length + 2;
+    let done = 0; const step = () => onProgress(++done / all);
+    await Promise.all([...names.map(async (n) => { await this.tile(n); step(); }), this.maskPair(step)]);
     this.bindTiles();
     if (this.extreme) await this.loadExtra();
   }

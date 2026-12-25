@@ -7,13 +7,15 @@ import { Steam } from './steam.ts';
 import { Particles, Plasma, Plume } from './fx.ts';
 import { RcsJets } from './rcs.ts';
 import { Column, Mist } from './launch.ts';
+import { Satellites } from './satellites.ts';
 import { surf, ultraPatch } from './materials.ts';
 import { lit, softShadows, ultraFor } from './ultra/materials.ts';
 import { UltraPlasma, UltraPlume, Vapour } from './ultra/fx.ts';
 import { apron, buildScorch } from './ultra/pad.ts';
 import { BOOSTER, SHIP } from '../sim/specs.ts';
 import type { Sim, SimEvent } from '../sim/sim.ts';
-import { SHORELINE_X, clamp, DEG, lerp, smoothstep } from '../sim/world.ts';
+import { SHORELINE_X, clamp, DEG, lerp, R_EARTH, smoothstep } from '../sim/world.ts';
+import { earthAxes, spin } from '../sim/orbit.ts';
 import { TOWER } from '../sim/tower.ts';
 
 export type TimeOfDay = 'dawn' | 'midday' | 'sunset' | 'night';
@@ -38,6 +40,7 @@ export class View {
   private readonly jets: RcsJets;
   private readonly column: Column;
   private readonly mist: Mist;
+  private readonly sats = new Satellites();
   readonly origin = new Vector3();
   private readonly booster = buildBooster();
   private readonly ship = buildShip();
@@ -69,7 +72,7 @@ export class View {
 
   constructor(readonly pipe: Pipeline) {
     const { scene, fx, fxu } = pipe;
-    scene.add(this.site.group, this.booster.root, this.ship.root);
+    scene.add(this.site.group, this.booster.root, this.ship.root, this.sats.group);
     this.boosterPlume = new Plume(BOOSTER.engines, fxu, [1.0, 2.45, 4.02]);
     this.shipPlume = new Plume(SHIP.engines, fxu, [1.0, 2.95, 0]);
     this.plasma = new Plasma(fxu);
@@ -77,6 +80,7 @@ export class View {
     this.jets = new RcsJets(fxu, this.particles.m.uniforms);
     this.column = new Column(fxu, this.particles.m.uniforms); this.mist = new Mist(fxu, this.particles.m.uniforms);
     pipe.u.tSteam.value = this.steamStd.tex;
+    const ax = earthAxes(); pipe.u.uPole.value.copy(ax.north); pipe.u.uLon0.value.copy(ax.lon0); pipe.u.uLon90.value.copy(ax.lon90);
     scene.add(this.site.far);
     fx.add(this.boosterPlume.mesh, this.shipPlume.mesh, this.plasma.mesh, this.particles.mesh, this.jets.mesh, this.column.mesh, this.mist.mesh);
     const L = this.sunLight;
@@ -90,7 +94,25 @@ export class View {
     }
   }
 
-  private get look() { return this.extreme && this.tod === 'midday' ? CLEAR_AFTERNOON : LIGHT[this.tod]; }
+  /** The whole Earth is on show, for a flight that leaves. */
+  globe = false;
+  /** Out in orbit day and night come and go; null while the time of day is the one chosen on the menu. */
+  private orbitNight: boolean | null = null;
+  private orbitSky(s: Sim) {
+    const l = LIGHT[this.tod], e = l.el * DEG, a = l.az * DEG, sun = new Vector3(Math.cos(e) * Math.sin(a), Math.sin(e), -Math.cos(e) * Math.cos(a));
+    if (this.extreme && this.tod === 'midday') { const c = CLEAR_AFTERNOON; sun.set(Math.cos(c.el * DEG) * Math.sin(c.az * DEG), Math.sin(c.el * DEG), -Math.cos(c.el * DEG) * Math.cos(c.az * DEG)); }
+    if (l.night) sun.negate(); // a full moon stands opposite the sun
+    const turn = spin(-Math.max(s.met, 0)); sun.applyAxisAngle(turn.axis, turn.angle);
+    // from up here the sun stays in sight until well below the level
+    const k = R_EARTH / (R_EARTH + Math.max(s.alt, 0)), dark = sun.dot(s.up) < -Math.sqrt(1 - k * k) - 0.015;
+    if (dark !== this.orbitNight) { this.orbitNight = dark; this.pipe.cutHistory(); }
+    // the open ocean and the tropics are cloudier than a launch day on the coast
+    this.pipe.u.uCover.value = lerp({ calm: 0.36, breezy: 0.45, strong: 0.55 }[s.wind.level], 0.395, smoothstep(4e5, 2e6, Math.hypot(s.pos.x, s.pos.y, s.pos.z)));
+    this.pipe.sun.copy(dark ? sun.negate() : sun); this.pipe.sunIntensity = dark ? LIGHT.night.power * lerp(1, 0.35, smoothstep(70e3, 180e3, s.alt)) : LIGHT.midday.power; // darker up here, so the towns show
+  }
+
+  private get look() { if (this.orbitNight !== null) return this.orbitNight ? LIGHT.night : this.tod === 'night' ? LIGHT.midday : LIGHT[this.tod];
+    return this.extreme && this.tod === 'midday' ? CLEAR_AFTERNOON : LIGHT[this.tod]; }
 
   /** Extreme swaps in the heavier effects; everything else is shared. */
   setExtreme(on: boolean) {
@@ -114,7 +136,7 @@ export class View {
       if (std.userData?.hull) { m.userData.std = std; m.material = on ? ultraFor(std.userData.hull) : std; }
       else std.needsUpdate = true; // recompile with or without the soft shadows
     };
-    for (const r of [this.booster.root, this.ship.root, this.site.group, this.site.far]) r.traverse(swap);
+    for (const r of [this.booster.root, this.ship.root, this.site.group, this.site.far, this.sats.group]) r.traverse(swap);
     if (on) this.steamMax ??= new Steam(440);
     this.steam.clear(); this.pipe.u.tSteam.value = this.steam.tex;
     if (on && !this.scorch) { this.scorch = buildScorch(); this.site.group.add(this.scorch); }
@@ -171,7 +193,7 @@ export class View {
   }
 
   setTime(t: TimeOfDay) {
-    this.tod = t;
+    this.tod = t; this.orbitNight = null;
     const l = this.look, e = l.el * DEG, a = l.az * DEG;
     this.pipe.sun.set(Math.cos(e) * Math.sin(a), Math.sin(e), -Math.cos(e) * Math.cos(a));
     this.pipe.sunIntensity = l.power;
@@ -197,7 +219,7 @@ export class View {
 
   /** Build every shader before play starts. */
   prime() {
-    const all = [this.booster.root, this.ship.root, this.site.group, this.boosterPlume.mesh, this.shipPlume.mesh, this.plasma.mesh, this.particles.mesh, this.jets.mesh, this.column.mesh, this.mist.mesh, ...(this.ultra && this.uFx ? Object.values(this.uFx).map((x) => x.mesh) : [])];
+    const all = [this.booster.root, this.ship.root, this.sats.group, this.site.group, this.boosterPlume.mesh, this.shipPlume.mesh, this.plasma.mesh, this.particles.mesh, this.jets.mesh, this.column.mesh, this.mist.mesh, ...(this.ultra && this.uFx ? Object.values(this.uFx).map((x) => x.mesh) : [])];
     const was = all.map((o) => o.visible);
     all.forEach((o) => { o.visible = true; });
     this.pipe.renderer.compile(this.pipe.scene, this.pipe.camera);
@@ -370,6 +392,7 @@ export class View {
   /** Place everything for this frame. cam is the camera in the tower frame. */
   update(s: Sim, dt: number, cam: Vector3, fwd: Vector3) {
     this.time += dt;
+    this.pipe.setGlobe(this.globe); if (s.ascending) this.orbitSky(s);
     const P = this.pipe, u = P.u, booster = s.spec.kind === 'booster';
     this.origin.copy(s.pos);
     const O = this.origin, camRel = new Vector3().copy(cam).sub(O);
@@ -397,6 +420,8 @@ export class View {
       const m = s.mate, d = m ? m.pos.distanceTo(cam) : 1e9; this.booster.root.visible = d < 60000 && m!.outcome !== 'crashed';
       if (m && this.booster.root.visible) { this.booster.root.position.copy(m.pointAt(0, new Vector3())).sub(O); this.booster.root.quaternion.copy(m.q); this.booster.update(m); }
     }
+
+    this.sats.update(s, O);
 
     // hull state: heat, scorching, and the direction the air is coming from
     surf.uChar.value = booster ? 0 : s.ascending ? 0.04 : 0.12 + 0.88 * smoothstep(60e3, 40e3, s.alt);

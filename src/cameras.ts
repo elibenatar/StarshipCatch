@@ -5,8 +5,9 @@ import { STACK } from './sim/ascent.ts';
 import { DUNE_CAM, duneHeight } from './render/dunes.ts';
 import { clamp, DEG, lerp, smoothstep, upAt } from './sim/world.ts';
 
-export type CameraName = 'Chase' | 'Flap' | 'Onboard' | 'Ship' | 'Tower' | 'Ground' | 'Drone';
-const VIEWS: Record<'booster' | 'ship', CameraName[]> = {
+export type CameraName = 'Chase' | 'Flap' | 'Onboard' | 'Ship' | 'Tower' | 'Ground' | 'Drone' | 'Payload' | 'Satellite';
+const VIEWS: Record<'booster' | 'ship' | 'orbit', CameraName[]> = {
+  orbit: ['Chase', 'Payload', 'Satellite', 'Flap', 'Onboard'],
   booster: ['Chase', 'Onboard', 'Ship', 'Tower', 'Ground', 'Drone'],
   ship: ['Chase', 'Flap', 'Onboard', 'Tower', 'Ground', 'Drone'],
 };
@@ -55,16 +56,19 @@ export class Cameras {
     });
     el.addEventListener('wheel', (e) => { e.preventDefault(); this.zoom = clamp(this.zoom * Math.exp(e.deltaY * 0.0011), 0.35, 9); }, { passive: false });
   }
-  private kind: 'booster' | 'ship' = 'booster';
+  private kind: 'booster' | 'ship' | 'orbit' = 'booster';
+  /** Which satellite the satellite camera rides on. */
+  private rider = -1;
   /** Set for Extreme, where the ground camera stands among real dunes. */
   dunes = false;
   /** With HUD Assist on, the chase camera looks along the path. */
   assist = false;
-  get hull() { return this.name === 'Flap' || this.name === 'Ship' || this.name === 'Onboard'; }
+  get hull() { return this.name === 'Flap' || this.name === 'Ship' || this.name === 'Onboard' || this.name === 'Payload'; }
   get name(): CameraName { return VIEWS[this.kind][this.index]; }
   next(s: Sim) {
     this.index = (this.index + 1) % VIEWS[this.kind].length;
     if (this.name === 'Ship' && !this.shipNear(s)) this.index++;
+    this.rider = (s.payload?.out.length ?? 0) - 1; if (this.name === 'Satellite' && this.rider < 0) this.index++;
   }
   /** The view from the departing ship only makes sense until it has gone. */
   private shipNear(s: Sim) { return s.stageClock < 60 && s.other.pos.distanceTo(s.pos) < 30000; }
@@ -103,7 +107,7 @@ export class Cameras {
       this.lag.copy(this.was.pointAt(this.was.spec.length * 0.5)).sub(s.pointAt(s.spec.length * 0.46)); this.index = 0; if (this.lag.length() > 1500) this.lag.set(0, 0, 0);
     } else if (this.fresh) this.lag.set(0, 0, 0);
     this.was = s; this.lag.multiplyScalar(Math.exp(-hand * 1.6));
-    this.kind = s.spec.kind;
+    this.kind = s.ascending ? 'orbit' : s.spec.kind;
     if (this.name === 'Ship' && !this.shipNear(s)) { this.index = 0; this.fresh = true; }
     const booster = s.spec.kind === 'booster', name = this.name;
     const up = upAt(s.pos);
@@ -153,6 +157,16 @@ export class Cameras {
       this.look(to, new Vector3(...(booster ? [0.35, 0, -1] : [0.75, 0, -0.65]) as [number, number, number]).applyQuaternion(q), cam, 80, s, dt);
       this.viewAz = wrap(this.vAz);
       cam.near = 0.25; cam.updateProjectionMatrix();
+    } else if (name === 'Satellite') {
+      // looking back at the ship over the top of a satellite, with the rest of the string following
+      const o = s.payload!.out[Math.min(Math.max(this.rider, 0), s.payload!.out.length - 1)], away = new Vector3().subVectors(o.pos, mid).normalize();
+      this.pos.copy(o.pos).addScaledVector(up, 1.5).addScaledVector(away, 5.2);
+      this.look(mid.clone().addScaledVector(up, -0.04 * mid.distanceTo(this.pos)), camUp, cam, clamp(62 * this.vZoom, 16, 90), s, dt); this.viewAz = wrap(this.vAz); cam.near = 0.3; cam.updateProjectionMatrix();
+    } else if (name === 'Payload') {
+      // on the edge of a forward flap, looking down the back of the ship at the payload door
+      this.pos.set(-6.4, 44.2, -6.8).applyQuaternion(s.q).add(s.pointAt(0, new Vector3()));
+      this.look(new Vector3(-0.4, 29.5, -5.4).applyQuaternion(s.q).add(s.pointAt(0, new Vector3())), new Vector3(-0.35, 0.1, -1).applyQuaternion(s.q), cam, 74, s, dt);
+      this.viewAz = wrap(this.vAz); cam.near = 0.25; cam.updateProjectionMatrix();
     } else if (name === 'Onboard') {
       const R = s.spec.radius;
       const local = booster ? new Vector3(-2.2, 60.5 - s.com, -(R + 2.7)) : new Vector3(-5.4, 41.5 - s.com, -4.6);

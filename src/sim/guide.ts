@@ -5,6 +5,7 @@ import { TOWER } from './tower.ts';
 import { approachSpeed, driftHold, groupFor, settleSpeed, thrustFor, waitHeight } from './autopilot.ts';
 import { climbAngle, climbThrottle, foresee, reserve, STACK, type Climb } from './ascent.ts';
 import { insertion, TARGET } from './insertion.ts';
+import { BAY } from './payload.ts';
 import type { Sim } from './sim.ts';
 
 /** One box of the path. */
@@ -240,7 +241,10 @@ function launchInfo(s: Sim): BurnInfo {
 }
 
 function orbitInfo(s: Sim): BurnInfo | null {
-  if (s.orbitAt >= 0) return null;
+  if (s.orbitAt >= 0) {
+    const y = s.payload; if (!y || (!y.busy && !y.wanted)) return null;
+    return { title: 'Payload', value: `${y.out.length} of ${BAY.count} away`, fill: y.out.length / BAY.count, tone: y.done ? 'good' : 'calm', left: y.done ? 'Door closing' : y.door < 1 ? (y.wanted ? 'Door opening' : 'Door closing') : y.slide > 0 ? 'Sliding out' : 'Next in a moment', right: '', note: y.done ? 'All satellites are away' : 'Space pauses. V changes the view' };
+  }
   const g = insertion(s), o = s.orbit(), high = `High point ${Math.round(o.apo / 1000).toLocaleString('en-US')} km`, low = `Low point ${Math.round(o.peri / 1000).toLocaleString('en-US').replace('-', '−')} km`;
   if (g.done || o.peri > TARGET.floor) return s.ignited ? { title: 'Orbit burn', value: 'Cut now', fill: 0, tone: 'now', left: 'Press X', right: '', note: `${low}, ${high.toLowerCase()}` } : null;
   const t = Math.round(g.left), now = powerOf(s.input.throttle, s.spec.minThrottle), want = powerOf(g.throttle, s.spec.minThrottle);

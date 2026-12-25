@@ -3,6 +3,7 @@ import {
   altitude, atmosphere, clamp, DEG, EARTH_SPIN, fieldAccel, groundXZ, LOCAL_ALT, mulberry32, ORBIT_ALT, R_EARTH, SHORELINE_X, smoothstep, upAt, Wind,
   type Air, type WindLevel,
 } from './world.ts';
+import { BAY, Payload } from './payload.ts';
 import { ascentCom, insertion, TARGET } from './insertion.ts';
 import { BOOSTER, boosterCdA, finEff, FUEL, powerOf, SHIP, SHIP_ASCENT, shipCdA, VAC_FLOW, VAC_THRUST, type FuelMargin, type VehicleKind, type VehicleSpec } from './specs.ts';
 import { climbDir, SHIP_LOADED, STACK, stackBalance, stackCdA } from './ascent.ts';
@@ -15,7 +16,7 @@ export type SasMode = 'hold' | 'node' | 'pro' | 'retro' | 'up' | 'belly';
 export type Outcome = 'flying' | 'caught' | 'crashed' | 'splashdown';
 export type SimEvent =
   | { type: 'callout'; text: string }
-  | { type: 'orbit' } | { type: 'separation' } | { type: 'liftoff' } | { type: 'ignition'; n: number } | { type: 'shutdown' }
+  | { type: 'orbit' } | { type: 'deploy'; n: number; of: number } | { type: 'separation' } | { type: 'liftoff' } | { type: 'ignition'; n: number } | { type: 'shutdown' }
   | { type: 'arms'; closing: boolean } | { type: 'contact'; v: number }
   | { type: 'caught' } | { type: 'crash'; reason: string; water: boolean; pos: Vector3; vel: Vector3 }
   | { type: 'splash'; pos: Vector3 };
@@ -95,6 +96,8 @@ export class Sim {
   readonly ascending: boolean;
   /** Mission time at which it settled into a lasting orbit, or -1. */
   orbitAt = -1;
+  /** What a ship on its way to orbit carries. */
+  readonly payload: Payload | null;
   /** Another vehicle nearby to draw. */
   mate: Sim | null = null;
   /** Clamped to the launch mount. */
@@ -141,7 +144,7 @@ export class Sim {
     this.rng = mulberry32(opts.seed ?? 1);
     this.wind = new Wind(opts.wind ?? 'breezy', this.rng);
     this.spec = opts.scenario === 'booster' ? BOOSTER : opts.from?.ascent ? SHIP_ASCENT : SHIP;
-    this.ascending = this.spec === SHIP_ASCENT;
+    this.ascending = this.spec === SHIP_ASCENT; this.payload = this.ascending ? new Payload(this) : null;
     this.engines = this.spec.engines.map(() => ({ level: 0, on: false, delay: 0 }));
     const j = () => this.rng() * 2 - 1;
     if (opts.from) {
@@ -221,7 +224,7 @@ export class Sim {
     this.q.setFromRotationMatrix(m1.makeBasis(x, y, z));
   }
 
-  get mass() { return this.stacked ? this.balance.m : this.spec.dryMass + this.prop; }
+  get mass() { return this.stacked ? this.balance.m : this.spec.dryMass + this.prop - (this.payload ? this.payload.out.length * BAY.mass : 0); }
   /** Height of the centre of mass above the engine plane. */
   get com() { return this.stacked ? this.balance.h : this.ascending ? ascentCom(this.prop) : (this.spec.dryMass * this.spec.dryCom + this.prop * this.spec.propCom) / this.mass; }
   /** From the engine plane to the tip of whatever is flying. */
@@ -282,6 +285,7 @@ export class Sim {
     if (this.ignited) this.applyGroup();
   }
   ignite() {
+    if (this.payload?.busy) { this.say('Close the payload door first: press Space'); return; }
     if (this.ignited || this.finished || !(this.separated || this.stacked) || this.prop <= 0 || this.bothT > 0.2) return;
     this.ignited = true;
     this.applyGroup();
@@ -295,6 +299,12 @@ export class Sim {
   }
   /** Shut down all but three engines, light the ship's, and part. */
   stage() {
+    if (this.payload) {
+      // in orbit the same key works the payload bay
+      if (this.orbitAt < 0) { this.say('The payload door opens once you are in orbit'); return; }
+      if (this.payload.done) { this.say('All satellites are away'); return; }
+      this.payload.toggle(); this.say(this.payload.wanted ? 'Payload door opening' : 'Deployment paused. Closing the door'); return;
+    }
     if (!this.stacked || this.held || this.finished) return;
     if (this.alt < STACK.minStage) { this.say(`Too low to stage. Climb past ${STACK.minStage / 1000} km`); return; }
     // the balance point moves down to the booster's own; the hull itself stays where it is
@@ -598,6 +608,7 @@ export class Sim {
     const wl = w.length();
     if (wl > 1e-9) this.q.multiply(q1.setFromAxisAngle(v1.copy(w).divideScalar(wl), wl * dt)).normalize();
 
+    this.payload?.step(dt);
     if (this.stacked) this.followStack(); else this.stepOther(dt);
     this.updateTower(dt);
     this.updateGuidance();
@@ -667,12 +678,14 @@ export class Sim {
 
   /** Seconds it can jump ahead without missing anything: none under power, turning or in the air. */
   coastLimit(): number {
+    if (this.payload && (this.payload.busy || this.payload.wanted)) return 0;
     if (this.finished || !this.separated || this.ignited || this.lit > 0 || this.alt < ORBIT_ALT) return 0;
     return timeToDescend(toInertial(this.pos, this.vel, this.met), ORBIT_ALT);
   }
   /** Jump ahead along the orbit by up to dt seconds, exactly, however long. Returns how far it went. */
   coast(dt: number): number {
     const T = Math.min(dt, this.coastLimit()); if (!(T > 0)) return 0;
+    this.payload?.coast(this.met, T);
     const s = toInertial(this.pos, this.vel, this.met, orb);
     this.idle(T);
     fromInertial(coast(s, T, s), this.met, this.pos, this.vel);

@@ -30,6 +30,8 @@ uniform vec3 uFireCol;
 uniform float uFrame;
 uniform float uHaze;        // extra low-level haze, 1 = clean marine air
 uniform float uBank;        // old launch smoke hanging over the site
+uniform float uGlobe;       // 1 when the whole Earth is on show rather than just the country round the pad
+uniform vec3 uPole, uLon0, uLon90; // the Earth's axes: north, and longitudes 0 and 90 east on the equator
 
 vec3 transTo(float h, float mu) {
   return textureLod(tTrans, vec2(sign(mu) * sqrt(abs(mu)) * 0.5 + 0.5, sqrt(clamp(h / H_TOP, 0.0, 1.0))) * vec2(255.0/256.0, 63.0/64.0) + vec2(0.5/256.0, 0.5/64.0), 0.0).rgb;
@@ -68,6 +70,31 @@ vec2 surfaceXZ(vec3 p) {
   float x2 = dot(p.xz, p.xz) / (R_E * R_E);
   return p.xz * (1.0 + x2 * (1.0 / 6.0 + x2 * 0.075));
 }
+// Clouds and ground detail are laid out on a flat map. Near the pad it is metres east and south of the tower; far away it
+// becomes a strip map along the pad's latitude. Round any one spot the map is a plain linear one, set up here.
+vec3 gP0 = vec3(0.0), gE = vec3(1.0, 0.0, 0.0), gU = vec3(0.0, 1.0, 0.0), gS = vec3(0.0, 0.0, 1.0); vec2 gC0 = vec2(0.0); float gSeam = 1.0;
+#define PAD_LAT 0.45373847
+#define PAD_LON -1.69571128
+#define STRIP 0.89881000
+vec2 flatXZ(vec3 p) { vec3 d = p - gP0; return gC0 + vec2(dot(d, gE), dot(d, gS)); }
+vec2 sunLean() { return vec2(dot(uSun, gE), dot(uSun, gS)) / max(dot(uSun, gU), 0.12); }
+vec2 latLon(vec3 n) { return vec2(asin(clamp(dot(n, uPole), -1.0, 1.0)), atan(dot(n, uLon90), dot(n, uLon0))); }
+vec2 mapXZ(vec3 p) {
+  if (uGlobe < 0.5) return surfaceXZ(p);
+  vec3 n = normalize(p + vec3(0.0, R_E, 0.0)); float arc = R_E * acos(clamp(n.y, -1.0, 1.0)), k = smoothstep(7.0e5, 1.6e6, arc);
+  vec2 near = arc < 1.7e6 ? surfaceXZ(p) : vec2(0.0); if (k <= 0.0) return near;
+  vec2 l = latLon(n); float dl = l.y - PAD_LON; dl -= 6.2831853 * floor(dl / 6.2831853 + 0.5);
+  return mix(near, vec2(dl * STRIP, PAD_LAT - l.x) * R_E, k);
+}
+void anchor(vec3 p) {
+  if (uGlobe < 0.5) return;
+  gP0 = p; gC0 = mapXZ(p); gU = normalize(p + vec3(0.0, R_E, 0.0));
+  float arc = R_E * acos(clamp(gU.y, -1.0, 1.0)), k = smoothstep(7.0e5, 1.6e6, arc);
+  vec3 e = normalize(cross(uPole, gU)), xa = vec3(1.0, 0.0, 0.0) - gU * gU.x, za = vec3(0.0, 0.0, 1.0) - gU * gU.z;
+  gE = mix(normalize(xa + 1e-5), e * STRIP / max(length(cross(uPole, gU)), 0.2), k); gS = mix(normalize(za + 1e-5), cross(e, gU), k);
+  // the strip's two ends meet over India; keep the join in clear air
+  gSeam = smoothstep(0.0, 5.0e5, 3.14159265 * STRIP * R_E - abs(gC0.x));
+}
 float phaseR(float c) { return 0.0596831 * (1.0 + c * c); }
 float hg(float c, float g) { float k = 1.0 - g * g; return k / (12.5663706 * pow(1.0 + g * g - 2.0 * g * c, 1.5)); }
 float phaseM(float c) { return hg(c, 0.78) * 0.85 + hg(c, 0.2) * 0.15; }
@@ -80,7 +107,7 @@ float phaseM(float c) { return hg(c, 0.78) * 0.85 + hg(c, 0.2) * 0.15; }
 float cloudCoverLo(vec2 xz) {
   vec2 p = xz + uCloudDrift, w = (textureLod(tNoise, p / 93000.0 + 0.71, 0.0).rg - 0.5) * 15000.0;
   float m = textureLod(tNoise, (p + w) / 61000.0, 0.0).r * 0.44 + textureLod(tNoise, (p + w * 0.4) / 17000.0 + 0.37, 0.0).g * 0.27 + textureLod(tNoise, p / 420000.0 + 0.11, 0.0).r * 0.55;
-  return smoothstep(1.03 - uCover, 1.33 - uCover, m);
+  return smoothstep(1.03 - uCover, 1.33 - uCover, m) * gSeam;
 }
 #endif
 float cloudCover(vec2 xz) {
@@ -102,23 +129,23 @@ float cloudCover(vec2 xz) {
     float e2 = textureLod(tNoise, r1 / 7300.0, 0.0).b + textureLod(tNoise, r2 / 11900.0 + 0.4, 0.0).b, e3 = textureLod(tNoise, r1 / 2900.0 + 0.6, 0.0).b + textureLod(tNoise, r2 / 4700.0 + 0.2, 0.0).b;
     m += over * ((d1 - 0.5) * 0.18 - (d2 - 0.5) * 0.085 + (e2 - 1.0) * 0.26 + (e3 - 1.0) * 0.12 - 0.072);
   }
-  return smoothstep(1.03 - uCover, mix(1.33, 1.25, over) - uCover, m);
+  return smoothstep(1.03 - uCover, mix(1.33, 1.25, over) - uCover, m) * gSeam;
 #else
   float n = a * 0.44 + b * 0.27 + c * 0.55;
-  return smoothstep(1.04 - uCover, 1.30 - uCover, n);
+  return smoothstep(1.04 - uCover, 1.30 - uCover, n) * gSeam;
 #endif
 }
 float cloudDensity(vec3 p, float h, float lod) {
   float y = (h - C_BOT) / (C_TOP - C_BOT);
   if (y < 0.0 || y > 1.0) return 0.0;
 #ifdef ULTRA
-  float cov = lod > 2.4 ? cloudCoverLo(p.xz) : cloudCover(p.xz);
+  vec2 fp = flatXZ(p); float cov = lod > 2.4 ? cloudCoverLo(fp) : cloudCover(fp);
 #else
-  float cov = cloudCover(p.xz);
+  vec2 fp = flatXZ(p); float cov = cloudCover(fp);
 #endif
   if (cov < 0.01) return 0.0;
   float prof = smoothstep(0.0, 0.09, y) * smoothstep(0.35 + 0.65 * cov, 0.12, y);
-  vec3 q = vec3(p.x + uCloudDrift.x, h, p.z + uCloudDrift.y);
+  vec3 q = vec3(fp.x + uCloudDrift.x, h, fp.y + uCloudDrift.y);
   vec4 n = textureLod(tNoise3, q / vec3(3300.0, 2400.0, 3300.0), lod);
   float d = cov * prof - (1.0 - n.r) * 0.62;
   if (d <= 0.0) return 0.0;
@@ -156,14 +183,15 @@ float bankDensity(vec3 p, float h) {
 }
 #endif
 float cloudShadow(vec2 xz) {
-  vec2 p = xz + uSun.xz / max(uSun.y, 0.12) * 1600.0;
+  vec2 p = xz + sunLean() * 1600.0;
   return 1.0 - 0.72 * smoothstep(0.35, 0.85, cloudCover(p));
 }
 `;
 
 /** Ground, sea and night lights for a view ray that reaches the surface. */
 export const GROUND = /* glsl */ `
-uniform sampler2D tL0, tL1, tL2, tM0, tM1, tM2;
+uniform sampler2D tL0, tL1, tL2, tM0, tM12; // tM12 holds two masks: the widest in rg, the next in ba
+uniform sampler2D tGlobe;
 uniform float uPad; // floodlights
 #ifdef ULTRA
 float groundMip = 1.0; // how much finer than a pixel the caller is asking for; waves should not follow
@@ -193,7 +221,7 @@ vec3 skyAmbient(float mu) {
 }
 vec3 skyMirror(vec3 d, float mu) {
   // cheap reflected sky: blue overhead, bright towards the horizon and the sun
-  float y = clamp(d.y, 0.0, 1.0), c = dot(d, uSun);
+  float y = clamp(dot(d, gU), 0.0, 1.0), c = dot(d, uSun);
   vec3 m = multiAt(50.0, mu), t = transTo(200.0, mu);
   vec3 zen = m * 1.1 + t * vec3(0.012, 0.028, 0.066);
   vec3 hor = m * 2.4 + t * vec3(0.05, 0.062, 0.075);
@@ -209,11 +237,28 @@ vec3 shadeGround(vec3 rd, float t, vec2 g, vec2 gx, vec2 gy, bool rough) {
   float w1 = 1.0 - smoothstep(0.40, 0.49, max(abs(u1.x - 0.5), abs(u1.y - 0.5)));
   float w0 = 1.0 - smoothstep(0.36, 0.49, max(abs(u0.x - 0.5), abs(u0.y - 0.5)));
   vec3 alb = vec3(0.016, 0.043, 0.058); vec2 mask = vec2(1.0, 0.0);
+  if (uGlobe > 0.5) {
+    anchor(uCam + rd * t);
+    if (gU.y < 0.92) { w2 = w1 = w0 = 0.0; } // the flat maps repeat on the far side
+  }
+  if (uGlobe > 0.5 && w2 < 1.0) {
+    vec2 l = latLon(up), uv = vec2(l.y / 6.2831853 + 0.5, clamp((0.7853982 - l.x) / 1.5707963, 0.002, 0.998) * 0.5);
+    vec2 a = vec2(gx.x / (6.2831853 * R_E * STRIP), gx.y / (3.1415927 * R_E)), b = vec2(gy.x / (6.2831853 * R_E * STRIP), gy.y / (3.1415927 * R_E));
+    vec3 land = decodeAlbedo(textureGrad(tGlobe, uv, a, b).rgb), aux = textureGrad(tGlobe, uv + vec2(0.0, 0.5), a, b).rgb;
+    // the picture has a point every 5 to 10 km; break the ground up below that, or it looks like felt
+    float fp = max(length(gx), length(gy)), rough1 = noiseMix(g, gx, gy, 61000.0).r, rough2 = noiseMix(g + 900.0, gx, gy, 17000.0).g, rough3 = noiseMix(g, gx, gy, 5200.0).b;
+    float grain = (rough1 - 0.5) * 0.55 + (rough2 - 0.5) * 0.65 + (rough3 - 0.5) * 0.7; land *= clamp(1.0 + grain * 1.5, 0.35, 1.8);
+    land = mix(land, land * vec3(0.80, 0.92, 0.72), smoothstep(0.50, 0.66, rough2) * 0.5);
+    float shore = smoothstep(0.35, 0.65, aux.r + (rough3 - 0.5) * 0.35 * smoothstep(9000.0, 1500.0, fp));
+    vec3 sea = mix(vec3(0.010, 0.030, 0.050), vec3(0.022, 0.075, 0.095), aux.b * aux.b * aux.b * 0.6);
+    float town = aux.g * (0.45 + 1.4 * smoothstep(0.52, 0.86, rough3 * 0.7 + rough2 * 0.3 + aux.g * 0.30));
+    alb = mix(land * 1.7 + vec3(0.020, 0.021, 0.005), sea, shore); mask = vec2(shore, min(town, 1.0) * (1.0 - shore));
+  }
   if (w2 > 0.0) {
     vec2 a = gx / 1310720.0, b = gy / 1310720.0;
     alb = mix(alb, decodeAlbedo(textureGrad(tL2, u2, a, b).rgb), w2);
-    mask = mix(mask, textureGrad(tM2, u2, a, b).rg, w2);
-  } else if (g.x < -940000.0 || abs(g.y) > 640000.0 && g.x < 300000.0) {
+    mask = mix(mask, textureGrad(tM12, u2, a, b).rg, w2);
+  } else if (uGlobe < 0.5 && (g.x < -940000.0 || abs(g.y) > 640000.0 && g.x < 300000.0)) {
     // beyond the data: dry land with some variation
     float n = textureLod(tNoise, g / 900000.0, 0.0).r;
     float land = smoothstep(0.42, 0.5, n + 0.12);
@@ -222,7 +267,7 @@ vec3 shadeGround(vec3 rd, float t, vec2 g, vec2 gx, vec2 gy, bool rough) {
   if (w1 > 0.0) {
     vec2 a = gx / 163840.0, b = gy / 163840.0;
     alb = mix(alb, decodeAlbedo(textureGrad(tL1, u1, a, b).rgb), w1);
-    mask = mix(mask, textureGrad(tM1, u1, a, b).rg, w1);
+    mask = mix(mask, textureGrad(tM12, u1, a, b).ba, w1);
   }
 #ifndef EXTREME
   if (w0 > 0.0) {
@@ -343,12 +388,12 @@ vec3 shadeGround(vec3 rd, float t, vec2 g, vec2 gx, vec2 gy, bool rough) {
       vec4 a = noiseMix(g + d1 * 5.0, gx, gy, 97.0), b = noiseMix(g + d2 * 2.2, gx, gy, 31.0), c = noiseMix(g + d1 * 11.0, gx, gy, 383.0);
       w = ((a.rg - 0.5) * 0.24 + (b.gb - 0.5) * 0.21 + (c.rg - 0.5) * 0.17) * ripple * mix(0.10, 1.0, open);
     }
-    vec3 wn = normalize(up + vec3(w.x, 0.0, w.y));
+    vec3 wn = normalize(up + gE * w.x + gS * w.y);
     vec3 v = -rd;
     float nv = max(dot(wn, v), 0.03);
     float fres = 0.02 + 0.98 * pow(1.0 - nv, 5.0);
     fres *= mix(mix(0.62, 1.0, ripple), 0.92, 1.0 - open); // unresolved waves tilt towards the viewer at grazing angles
-    vec3 rdir = reflect(rd, wn); rdir.y = abs(rdir.y);
+    vec3 rdir = reflect(rd, wn); rdir += gU * (abs(dot(rdir, gU)) - dot(rdir, gU));
     vec3 refl = skyMirror(rdir, mu) * mix(0.8, 1.0, shadow);
     vec3 h = normalize(v + uSun);
     float a2 = mix(0.0035, mix(0.018, 0.006, ripple), open), nh = max(dot(wn, h), 0.0);
@@ -373,14 +418,17 @@ vec3 shadeGround(vec3 rd, float t, vec2 g, vec2 gx, vec2 gy, bool rough) {
   vec3 P = vec3(g.x, 0.0, g.y);
   vec3 L = uFirePos - P; float d2 = dot(L, L);
   col += (alb * (1.0 - water) + 0.03 * water) / PI * uFireCol * max(L.y, 0.0) / (sqrt(d2) * (d2 + 400.0));
-  if (uNight > 0.0) {
+  // towns light up wherever the sun has gone down
+  // (at night uSun is the moon, so it says nothing about them)
+  float dusk = uGlobe > 0.5 ? max(uNight, smoothstep(0.02, -0.12, mu)) : uNight;
+  if (dusk > 0.0) {
     vec2 q = g - vec2(110.0, 10.0);
-    col += alb * vec3(1.0, 0.86, 0.66) * uPad * 2.4 * exp(-dot(q, q) / 52000.0);
+    col += alb * vec3(1.0, 0.86, 0.66) * uPad * 2.4 * exp(-dot(q, q) / 52000.0) * step(0.0, gU.y);
     vec2 cell = floor(g / 55.0);
     float spark = px < 55.0 ? step(0.74, hash21(cell)) * smoothstep(17.0, 3.0, length(fract(g / 55.0) * 55.0 - 27.5)) * 6.0 : 1.0;
     spark = mix(spark, 0.55 + noiseAt(g, gx, gy, 2600.0).g * 0.9, smoothstep(12.0, 55.0, px));
     vec3 lc = mix(vec3(1.0, 0.62, 0.28), vec3(1.0, 0.88, 0.7), hash21(cell + 3.0));
-    col += lc * mask.g * mask.g * spark * uNight * 0.26;
+    col += lc * mask.g * mask.g * spark * dusk * 0.26;
   }
   return col;
 }
@@ -451,7 +499,7 @@ vec3 marchAir(vec3 rd, float muUp, float tMax, int N, float jitter, vec4 cloud, 
     // direct light is cut off under the clouds, which draws shafts through the haze; the horizon keeps a warm Mie skirt
     float beam = 1.0;
     if (h < C_BOT && dt < 9000.0) {
-      if ((i & 1) == 0 || i < 2) { vec2 q = (uCam + rd * t).xz + uSun.xz / max(uSun.y, 0.12) * 1600.0; shade = 1.0 - 0.72 * smoothstep(0.35, 0.85, cloudCoverLo(q)); }
+      if ((i & 1) == 0 || i < 2) { vec2 q = flatXZ(uCam + rd * t) + sunLean() * 1600.0; shade = 1.0 - 0.72 * smoothstep(0.35, 0.85, cloudCoverLo(q)); }
       beam = mix(1.0, shade, 0.85 * smoothstep(C_BOT, 700.0, h));
     }
     vec3 S = uSunE * (sc * transTo(h, mus) * beam + (RAY * dr + MIE_S * dm) * multiAt(h, mus));

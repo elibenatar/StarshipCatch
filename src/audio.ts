@@ -69,6 +69,7 @@ export class Sound {
     if (!this.ctx) return;
     switch (e.type) {
       case 'separation': this.burst(1.3, 300, 1.2); this.tone(48, 0.7, 0.6); break;
+      case 'deploy': this.burst(0.35, 700, 0.35, 'bandpass', 200); this.tone(196, 0.3, 0.06, 0, 'triangle'); break;
       case 'liftoff': this.burst(3.2, 420, 1.5, 'lowpass', 60); this.tone(34, 2.6, 0.8); break;
       case 'ignition': this.burst(0.9, 900, 0.55 + 0.02 * e.n, 'lowpass', 160); break;
       case 'shutdown': this.burst(0.5, 500, 0.25, 'bandpass', 120); break;
