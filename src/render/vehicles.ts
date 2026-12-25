@@ -1,4 +1,4 @@
-import { BufferGeometry, CanvasTexture, Color, DoubleSide, Float32BufferAttribute, Group, InstancedBufferAttribute, InstancedMesh, Matrix4, Mesh, MeshBasicMaterial, MeshStandardMaterial, Quaternion, SphereGeometry, Vector3, type Material } from 'three';
+import { BufferGeometry, Color, DoubleSide, Float32BufferAttribute, Group, InstancedBufferAttribute, InstancedMesh, Matrix4, Mesh, MeshBasicMaterial, MeshStandardMaterial, Quaternion, SphereGeometry, Vector3, type Material } from 'three';
 import { Builder, lathe, plate, type P3 } from './geo.ts';
 import { bellMat, boosterSteel, finMat, flapMat, shipHull, structure } from './materials.ts';
 import { BOOSTER, SHIP, type EngineDef } from '../sim/specs.ts';
@@ -209,24 +209,6 @@ export function buildBooster(): VehicleModel {
   };
 }
 
-/** Painted hull number, wrapped onto the steel. */
-function hullNumber(text: string, y: number, ang: number, h: number, r: number): Mesh {
-  const c = document.createElement('canvas'); c.width = 512; c.height = 256;
-  const x = c.getContext('2d')!; x.fillStyle = '#fff'; x.font = '700 230px "Barlow Semi Condensed", "Arial Narrow", sans-serif'; x.textAlign = 'center'; x.textBaseline = 'middle'; x.fillText(text, 256, 138);
-  // chipped by the ride up
-  x.globalCompositeOperation = 'destination-out';
-  for (let i = 0; i < 260; i++) { x.globalAlpha = 0.25 + ((i * 37) % 60) / 100; x.fillRect((i * 197) % 512, (i * 101) % 256, 1 + (i % 4), 1 + (i % 7)); }
-  const t = new CanvasTexture(c); t.anisotropy = 8;
-  const w = h * 2, seg = 12, pos: number[] = [], uv: number[] = [], nor: number[] = [], idx: number[] = [];
-  // reads along the hull with its top towards the flap, as it is painted
-  for (let i = 0; i <= seg; i++) for (const v of [0, 1]) { const a = ang + ((i / seg - 0.5) * h) / r; pos.push(r * Math.sin(a), y + (v - 0.5) * w, r * Math.cos(a)); nor.push(Math.sin(a), 0, Math.cos(a)); uv.push(1 - v, i / seg); }
-  for (let i = 0; i < seg; i++) { const k = i * 2; idx.push(k, k + 2, k + 1, k + 1, k + 2, k + 3); }
-  const g = new BufferGeometry();
-  g.setAttribute('position', new Float32BufferAttribute(pos, 3)); g.setAttribute('normal', new Float32BufferAttribute(nor, 3)); g.setAttribute('uv', new Float32BufferAttribute(uv, 2)); g.setIndex(idx);
-  const m = new Mesh(g, new MeshStandardMaterial({ map: t, alphaTest: 0.4, color: 0xd8dadd, roughness: 0.6, metalness: 0, side: DoubleSide }));
-  m.receiveShadow = true; return m;
-}
-
 /** Nose radius at height y: a tangent-ogive-like curve above the barrel. */
 const noseR = (y: number) => {
   const y0 = 37.6, y1 = SHIP.length, t = clamp((y - y0) / (y1 - y0), 0, 1);
@@ -258,7 +240,6 @@ export function buildShip(): VehicleModel {
   for (let i = 0; i < 14; i++) { const a = Math.PI - 1.1 + (i % 5) * 0.55, y = 5 + i * 2.6; d.box((R + 0.05) * Math.sin(a), y, (R + 0.05) * Math.cos(a), 0.5, 0.36, 0.14, a); }
   d.box(-0.9, 17, -(R + 0.1), 0.4, 30, 0.24);
   root.add(mesh(d.build(), frame));
-  for (const s of [-1, 1]) root.add(hullNumber('S46', 12.6, s * (Math.PI / 2 + 0.42), 1.75, R + 0.015));
 
   // tiled fairings that carry the airflow round the lugs
   const fair = new Builder();
