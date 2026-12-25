@@ -1,0 +1,100 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>Starship Catch</title>
+<meta name="claude:search" content="A realistic 3D flight simulator game about catching SpaceX's Starship and its Super Heavy booster with the launch tower arms at Starbase, Texas. The player flies by keyboard: boostback and landing burn for the booster, or re-entry, bellyflop and flip for the ship. Webcast-style HUD with a Kerbal Space Program style navball, real satellite terrain, scored catches.">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<link rel="stylesheet" href="/src/style.css">
+</head>
+<body>
+<canvas id="view" aria-label="Flight view"></canvas>
+
+<div id="hud" class="off">
+  <canvas id="world"></canvas>
+  <div id="top"><div id="clock">T+00:00:00</div><div id="callout" role="status"></div><div id="warp"></div></div>
+  <aside id="side"><h2 id="p-title">Impact point</h2><canvas id="panel"></canvas><strong id="p-main"></strong><span id="p-sub"></span></aside>
+  <p id="hint"></p>
+  <div id="bar">
+    <section class="veh" aria-label="Vehicle telemetry">
+      <div class="eng" id="own-eng"></div>
+      <div class="tel">
+        <h2 id="own-name">Super Heavy</h2>
+        <dl><div><dt>Speed</dt><dd><b id="speed">0</b><i>km/h</i></dd></div><div><dt>Altitude</dt><dd><b id="alt">0</b><i id="alt-u">km</i></dd></div></dl>
+        <div class="tanks" id="fuel"><span>LOX</span><u><s id="lox"></s></u><span>CH4</span><u><s id="ch4"></s></u><em id="prop"></em></div>
+      </div>
+    </section>
+    <section id="centre">
+      <div class="col" id="left">
+        <dl class="mini"><div><dt>Vertical</dt><dd><b id="vs">0</b><i>m/s</i></dd></div><div><dt>Horizontal</dt><dd><b id="hs">0</b><i>m/s</i></dd></div></dl>
+        <div id="groups" class="keys"></div>
+      </div>
+      <div id="gauge" title="Throttle"><u><s id="thr"></s></u><b id="thr-n">Off</b></div>
+      <canvas id="ball" aria-label="Navball"></canvas>
+      <div class="col" id="right">
+        <dl class="mini"><div><dt>Thrust to weight</dt><dd><b id="twr">0</b></dd></div></dl>
+        <div class="keys flags"><span id="sas"><kbd>T</kbd>SAS</span><span id="rcs"><kbd>G</kbd>RCS</span></div>
+        <div id="modes" class="keys"></div>
+      </div>
+    </section>
+    <section class="veh far" id="other" aria-label="Starship telemetry">
+      <div class="tel">
+        <h2>Starship</h2>
+        <dl><div><dt>Speed</dt><dd><b id="o-speed">0</b><i>km/h</i></dd></div><div><dt>Altitude</dt><dd><b id="o-alt">0</b><i>km</i></dd></div></dl>
+        <div class="tanks"><span>LOX</span><u><s id="o-lox"></s></u><span>CH4</span><u><s id="o-ch4"></s></u></div>
+      </div>
+      <div class="eng" id="other-eng"></div>
+    </section>
+    <section class="veh far" id="entry" hidden aria-label="Entry data">
+      <div class="tel">
+        <h2>Entry</h2>
+        <dl><div><dt>Angle of attack</dt><dd><b id="aoa">0</b></dd></div><div><dt>Mach</dt><dd><b id="mach">0</b></dd></div><div><dt>Load</dt><dd><b id="gload">0</b><i>g</i></dd></div></dl>
+        <div class="tanks"><span>Heating</span><u><s id="heat" class="hot"></s></u><span>Shield</span><u><s id="shield"></s></u></div>
+      </div>
+    </section>
+  </div>
+</div>
+
+<main id="menu" hidden>
+  <div class="pitch">
+    <h1>Starship Catch</h1>
+    <p>Fly the booster or the ship home to the tower arms at Starbase.</p>
+    <form id="setup">
+      <fieldset class="missions"><legend class="sr">Mission</legend>
+        <label><input type="radio" name="scenario" value="booster" checked><span><b>Catch the booster</b>Hot staging at 65 km. Flip, burn back and settle Super Heavy on the arms. About 5 minutes. <em data-best="booster"></em></span></label>
+        <label><input type="radio" name="scenario" value="ship"><span><b>Catch the ship</b>Re-entry at 60 km. Bellyflop, flip and settle Starship on the arms. About 7 minutes. <em data-best="ship"></em></span></label>
+      </fieldset>
+      <fieldset class="seg"><legend>Time of day</legend>
+        <label><input type="radio" name="tod" value="dawn" checked><span>Dawn</span></label><label><input type="radio" name="tod" value="midday"><span>Midday</span></label><label><input type="radio" name="tod" value="sunset"><span>Sunset</span></label><label><input type="radio" name="tod" value="night"><span>Night</span></label>
+      </fieldset>
+      <fieldset class="seg"><legend>Wind</legend>
+        <label><input type="radio" name="wind" value="calm" checked><span>Calm</span></label><label><input type="radio" name="wind" value="breezy"><span>Breezy</span></label><label><input type="radio" name="wind" value="strong"><span>Strong</span></label>
+      </fieldset>
+      <fieldset class="seg"><legend>Graphics</legend>
+        <label><input type="radio" name="quality" value="low"><span>Low</span></label><label><input type="radio" name="quality" value="medium"><span>Medium</span></label><label><input type="radio" name="quality" value="high" checked><span>High</span></label><label><input type="radio" name="quality" value="ultra"><span>Ultra</span></label>
+      </fieldset>
+      <label class="check"><input type="checkbox" name="guidance" checked><span>Show coaching and target markers</span></label>
+      <div class="go"><button type="button" class="main" id="fly">Fly</button><button type="button" id="demo">Watch the autopilot</button></div>
+    </form>
+  </div>
+  <section class="controls" id="controls"></section>
+  <footer>Terrain from Copernicus Sentinel-2 data and ESA WorldCover 2021 (CC BY 4.0). Unofficial fan project, not affiliated with SpaceX.</footer>
+</main>
+
+<div id="pause" class="sheet" hidden role="dialog" aria-label="Paused">
+  <div><h2>Paused</h2>
+    <div class="row"><button class="main" id="resume">Resume</button><button id="again">Restart</button><button id="quit">Menu</button><button id="full">Full screen</button></div>
+    <label class="vol">Sound<input type="range" id="volume" min="0" max="1" step="0.05" value="0.7"></label>
+    <section class="controls" id="controls2"></section>
+  </div>
+</div>
+
+<div id="result" class="sheet" hidden role="dialog" aria-label="Result" tabindex="-1">
+  <div><h2 id="r-title"></h2><p id="r-text"></p><div id="r-score"></div>
+    <div class="row"><button class="main" id="r-again">Fly again</button><button id="r-menu">Menu</button></div></div>
+</div>
+
+<div id="load"><div><h1>Starship Catch</h1><u><s id="load-bar"></s></u><p id="load-text">Loading terrain</p></div></div>
+<script type="module" src="/src/main.ts"></script>
+</body>
+</html>

@@ -1,0 +1,204 @@
+import { Vector3 } from 'three';
+import { clamp, DEG, groundXZ } from './world.ts';
+import { TOWER } from './tower.ts';
+import type { Sim } from './sim.ts';
+
+/**
+ * Flies a scenario using only what a player has: stick, throttle, engine groups and SAS modes.
+ * It powers the "watch a demo" option and lets the tests prove each scenario can be won.
+ */
+export class Autopilot {
+  phase = '';
+  private committed = false;
+  private lined = false;
+  private ix = 0; private iz = 0;
+  private lastT = 0;
+  private latched = 0;
+
+  constructor(private readonly s: Sim) {}
+
+  private go(phase: string) { this.phase = phase; this.latched = this.s.t; }
+
+  /** Ask for a lean towards world direction (x east, z south), as a fraction of full stick. */
+  private lean(x: number, z: number) {
+    const I = this.s.input, sn = Math.sin(I.viewAz), cs = Math.cos(I.viewAz);
+    const n = Math.max(1, Math.hypot(x, z));
+    x /= n; z /= n;
+    I.pitch = sn * x - cs * z;
+    I.yaw = cs * x + sn * z;
+  }
+
+  update() {
+    const s = this.s, I = s.input;
+    if (s.finished) { I.pitch = I.yaw = I.roll = 0; return; }
+    if (s.spec.kind === 'booster') this.booster(); else this.ship();
+  }
+
+  private booster() {
+    const s = this.s, I = s.input, p = s.pred!;
+    if (!s.separated) return;
+    const ex = p.x - p.aimX, ez = p.z - p.aimZ;
+    const nose = new Vector3(0, 1, 0).applyQuaternion(s.q);
+    switch (this.phase) {
+      case '':
+        s.setMode('node'); I.throttle = 0.5; this.go('flip');
+        break;
+      case 'flip':
+        if (nose.dot(s.node) / s.node.length() > Math.cos(25 * DEG)) { s.setGroup(2); I.throttle = 0.75; this.go('boostback'); }
+        break;
+      case 'boostback': {
+        const dv = s.node.length();
+        I.throttle = clamp(dv / 260, 0.05, 0.75);
+        if (dv < 60) s.setGroup(1);
+        if (dv < 1.2 || (dv < 25 && nose.dot(s.node) < 0)) { s.cut(); s.setMode('up'); this.go('coast'); }
+        break;
+      }
+      case 'coast':
+        if (s.vs < 0 && s.alt < 45e3) { s.setMode('retro'); this.go('glide'); }
+        break;
+      case 'glide': {
+        // engines off, the body glides away from its lean, so lean towards the error
+        const gain = 1 / clamp(p.tImpact * 9, 60, 900);
+        this.lean(ex * gain, ez * gain);
+        if (p.burnIn <= 0) {
+          s.setGroup(2); I.throttle = 0.8; s.ignite(); this.go('landing');
+        }
+        break;
+      }
+      case 'landing':
+        if (!s.ignited) break;
+        this.land(3, 13);
+        break;
+    }
+    if (this.phase !== 'landing') this.trimRoll();
+  }
+
+  private ship() {
+    const s = this.s, I = s.input, p = s.pred!;
+    const ex = p.x - p.aimX, ez = p.z - p.aimZ;
+    if (this.phase === '') this.go('entry');
+    if (this.phase === 'entry') {
+      const g = groundXZ(s.pos);
+      const v = new Vector3().copy(s.va).normalize();
+      if (s.mach > 1.05) {
+        // range with angle of attack, cross-range with bank
+        const dirX = v.x, dirZ = v.z, n = Math.hypot(dirX, dirZ) || 1;
+        const along = (ex * dirX + ez * dirZ) / n;
+        const cross = (-ex * dirZ + ez * dirX) / n; // positive: landing right of target
+        const togo = Math.max(3000, Math.hypot(p.aimX - g.x, p.aimZ - g.z));
+        const want = clamp(68 * DEG + (along / togo) * 14, 48 * DEG, 90 * DEG);
+        I.pitch = clamp((s.aoa - want) * 8, -1, 1);
+        const bankWant = clamp(-(cross / togo) * 14, -45 * DEG, 45 * DEG);
+        const right = new Vector3().crossVectors(v, s.up).normalize();
+        const over = new Vector3().crossVectors(right, v);
+        const bank = Math.atan2(s.lift.dot(right), s.lift.dot(over));
+        I.yaw = clamp((bankWant - bank) * 2.5, -1, 1);
+        I.roll = 0;
+      } else {
+        // skydive: turn the nose so the pins will line up, then slide fore-aft and sideways
+        const l = s.lift;
+        // nose to the west, so the flip carries the ship in from the sea towards the tower
+        const psi = Math.atan2(-l.z, -l.x);
+        I.yaw = s.alt < 16e3 ? clamp(-psi * 2, -1, 1) : 0;
+        const T = Math.max(6, p.tImpact);
+        const along = (ex * l.x + ez * l.z) / T, side = (-ex * l.z + ez * l.x) / T;
+        const vx = s.vel.x * l.x + s.vel.z * l.z, sv = -s.vel.x * l.z + s.vel.z * l.x;
+        const want = 90 * DEG + clamp(along * 1.6 + (T < 12 ? vx * 0.4 : 0), -22, 20) * DEG;
+        I.pitch = clamp((s.aoa - want) * 6, -1, 1);
+        I.roll = clamp(-side * 0.45 + (T < 25 ? sv * 0.12 : 0), -1, 1);
+      }
+      if (s.alt < 5000 && p.burnIn <= 0) {
+        // low throttle through the flip: thrust while horizontal only throws the ship sideways
+        s.setGroup(3); I.throttle = 0.1; s.ignite(); s.setMode('up');
+        I.pitch = I.yaw = I.roll = 0;
+        this.go('flip');
+      }
+    } else if (this.phase === 'flip') {
+      // rotate past vertical, leaning against the sideways speed the burn is adding
+      const vh = Math.max(Math.hypot(s.vel.x, s.vel.z), 1);
+      this.lean(-s.vel.x / vh, -s.vel.z / vh);
+      if (s.tilt < 30 * DEG || s.t - this.latched > 7) this.go('landing');
+    } else this.land(1, 3);
+  }
+
+  /** Powered descent onto the arms. */
+  private land(few: number, many: number) {
+    const s = this.s, I = s.input;
+    if (s.mode !== 'up') s.setMode('up');
+    const dt = Math.min(s.t - this.lastT, 0.05); this.lastT = s.t;
+    const c = s.pointAt(s.spec.catchY);
+    const h = c.y - TOWER.railY;
+    const ex = TOWER.catchX - c.x, ez = -c.z;
+    const off = Math.hypot(ex, ez);
+    const g = 9.8, m = s.mass, Tmax = s.spec.thrustSL;
+    const many_a = (0.78 * many * Tmax) / m - g, few_a = Math.max((0.8 * Math.max(few, s.spec.kind === 'ship' ? 2 : 3) * Tmax) / m - g, 2);
+    // brake hard to a slow approach speed, hold above the arms until centred, then settle
+    const vh = Math.hypot(s.vel.x, s.vel.z);
+    if (!this.committed && off < 3.2 && vh < 2.2) this.committed = true;
+    else if (this.committed && off > 6) this.committed = false;
+    const hold = this.committed ? 0 : 14 + s.wind.speed * 0.9;
+    const d = h - hold;
+    const slow = Math.sqrt(2 * few_a * (s.spec.kind === 'ship' ? 0.36 : 0.5) * Math.max(d, 0) + 1.2);
+    const fast = d > 90 ? Math.sqrt(slow * slow + 2 * many_a * 0.8 * (d - 90)) : slow;
+    const vref = d < 0 ? clamp(-d * 0.5, 0, 4) : -Math.min(fast, hold ? 30 + d : 1e9);
+    const target = this.committed ? -clamp(1.2 + (h - 1) * 0.2, 1.2, 4.5) : vref;
+    let need = m * (g + clamp((target - s.vs) * 1.6, -7, 80)) / Math.max(Math.cos(s.tilt), 0.6);
+    // leaning only steers while the engines push: keep some thrust on until the drift is gone
+    if (s.spec.kind === 'ship' && vh > 7 && s.vs < -12) need = Math.max(need, m * g * 1.6);
+    if (s.spec.kind === 'booster') {
+      const three = 3 * Tmax;
+      if (s.group === 2 && need < three * 0.8 && -s.vs < 75) s.setGroup(1);
+    } else {
+      const n = need / Tmax;
+      if (s.group === 3 && n < 1.75) s.setGroup(2);
+      else if (s.group === 2 && n < 0.82) s.setGroup(1);
+      else if (s.group === 1 && n > 1.12) s.setGroup(2);
+    }
+    const n = s.spec.groups[s.group - 1].length;
+    I.throttle = clamp((need / (n * Tmax) - s.spec.minThrottle) / (1 - s.spec.minThrottle), 0, 1);
+
+    const n0 = new Vector3(0, 1, 0).applyQuaternion(s.q);
+    // push of the wind on the side of the vehicle, to be leaned into
+    const wk = (-0.5 * s.air.rho * Math.hypot(s.va.x, s.va.z) * (s.spec.kind === 'booster' ? 900 : 550)) / m;
+    const windX = wk * s.va.x, windZ = wk * s.va.z;
+
+    // lean to arrive over the arms with no sideways speed
+    let ax: number, az: number;
+    if (s.vs < -28) {
+      // braking burn: constant-time-to-go guidance to zero offset and zero velocity
+      const bst = s.spec.kind === 'booster';
+      const tgo = Math.max(((2.2 * Math.max(d, 10)) / -s.vs + 0.5) * 0.8, 2);
+      // stop short on the seaward side; the last slide in is done slowly
+      const short = bst ? 90 : 75;
+      // and upwind, so the wind helps the slide rather than starting it early
+      const W = (0.5 * s.air.rho * Math.hypot(s.windV.x, s.windV.z) * (s.spec.kind === 'booster' ? 900 : 550)) / m;
+      const up = s.spec.kind === 'booster' ? 150 : 60;
+      const px = s.windV.x * W, pz = s.windV.z * W;
+      ax = (6 * (ex + short - px * up)) / (tgo * tgo) - (4 * s.vel.x) / tgo - px;
+      az = (6 * (ez - clamp(pz * 45, -9, 9))) / (tgo * tgo) - (4 * s.vel.z) / tgo - pz;
+    } else {
+      // steer the centre of mass, led by the push the present lean is about to give
+      // wait off the arm tips until lined up with the gap, then slide straight in
+      if (Math.abs(ez) < 3.2 && Math.abs(s.vel.z) < 1.6) this.lined = true;
+      else if (Math.abs(ez) > 7 && -ex > 9) this.lined = false;
+      const lx = TOWER.catchX + (this.lined ? 0 : 38) - s.pos.x, lz = -s.pos.z;
+      const vx = s.vel.x + n0.x * g * 0.9, vz = s.vel.z + n0.z * g * 0.9;
+      const [kp, acc] = s.spec.kind === 'booster' ? [0.13, 0.7] : [0.17, 0.9];
+      const close = (e: number) => Math.sign(e) * Math.min(kp * Math.abs(e), Math.sqrt(acc * Math.abs(e)), 14);
+      // a slow trim takes out whatever steady push the wind estimate misses
+      const slow = Math.hypot(lx, lz) < 16 && vh < 2.5 ? 0.02 : 0;
+      this.ix = clamp(this.ix + lx * slow * dt, -0.7, 0.7); this.iz = clamp(this.iz + lz * slow * dt, -0.7, 0.7);
+      ax = (close(lx) - vx) * 0.5 - windX + this.ix;
+      az = (close(lz) - vz) * 0.5 - windZ + this.iz;
+    }
+    const eff = Math.max(s.thrust / m, 4);
+    const full = Math.tan(s.stickTilt);
+    this.lean(ax / eff / full, az / eff / full);
+    this.trimRoll();
+  }
+
+  private trimRoll() {
+    // positive roll error means body x points east of north; rolling left (Q) brings it back
+    this.s.input.roll = clamp(this.s.rollError * 6, -1, 1);
+  }
+}
