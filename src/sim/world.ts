@@ -8,7 +8,7 @@ import { Vector3 } from 'three';
 export const R_EARTH = 6_371_000;
 export const MU = 3.986004418e14;
 export const G0 = 9.80665;
-const LAT = (25.9973 * Math.PI) / 180;
+const LAT = (25.9973 * Math.PI) / 180, LON = (-97.1571 * Math.PI) / 180;
 const OMEGA_E = 7.2921159e-5;
 export const EARTH_SPIN = new Vector3(0, Math.sin(LAT), -Math.cos(LAT)).multiplyScalar(OMEGA_E);
 
@@ -26,26 +26,47 @@ export function upAt(p: Vector3, out = new Vector3()): Vector3 {
   return out.set(p.x, p.y + R_EARTH, p.z).normalize();
 }
 
+/** Latitude and longitude under p, radians. */
+export function latLon(p: Vector3): { lat: number; lon: number } {
+  const n = upAt(p), s = Math.sin(LAT), c = Math.cos(LAT);
+  // tower axes to Earth axes: y is up at the tower, z south
+  return { lat: Math.asin(clamp(n.y * s - n.z * c, -1, 1)), lon: wrapPi(LON + Math.atan2(n.x, n.y * c + n.z * s)) };
+}
+const wrapPi = (a: number) => Math.atan2(Math.sin(a), Math.cos(a));
+
 /** Ground position under p, as metres east and south of the tower along the surface. */
 export function groundXZ(p: Vector3): { x: number; z: number } {
   const s = Math.hypot(p.x, p.z);
   if (s < 1) return { x: p.x, z: p.z };
   const r = Math.hypot(s, p.y + R_EARTH);
-  const k = (R_EARTH * Math.asin(Math.min(1, s / r))) / s;
+  const near = Math.asin(Math.min(1, s / r)), k = (R_EARTH * (p.y + R_EARTH >= 0 ? near : Math.PI - near)) / s;
   return { x: p.x * k, z: p.z * k };
 }
 
-/** Gravity plus Coriolis. */
+/**
+ * The turning frame also throws things outwards. On the ground that is already part of what we call down: the real Earth
+ * bulges to suit, and this round one does not, so it would only make a hovering vehicle slide south. It therefore comes in
+ * between these heights, above every landing flight and below every lasting orbit. From ORBIT_ALT up, orbits are exact.
+ */
+export const LOCAL_ALT = 140e3, ORBIT_ALT = 180e3;
+
+/** Gravity plus the forces of the turning frame. */
 export function fieldAccel(p: Vector3, v: Vector3, out: Vector3): Vector3 {
   const Y = p.y + R_EARTH;
   const r2 = p.x * p.x + p.z * p.z + Y * Y;
   const k = -MU / (r2 * Math.sqrt(r2));
   const w = EARTH_SPIN;
-  return out.set(
+  out.set(
     k * p.x - 2 * (w.y * v.z - w.z * v.y),
     k * Y - 2 * (w.z * v.x - w.x * v.z),
     k * p.z - 2 * (w.x * v.y - w.y * v.x),
   );
+  if (r2 > (R_EARTH + LOCAL_ALT) ** 2) {
+    // -w x (w x r) = w^2 r - (w.r) w
+    const f = smoothstep(LOCAL_ALT, ORBIT_ALT, Math.sqrt(r2) - R_EARTH), w2 = w.lengthSq() * f, d = (w.x * p.x + w.y * Y + w.z * p.z) * f;
+    out.x += w2 * p.x - d * w.x; out.y += w2 * Y - d * w.y; out.z += w2 * p.z - d * w.z;
+  }
+  return out;
 }
 
 // --- US Standard Atmosphere 1976 -------------------------------------------------------------

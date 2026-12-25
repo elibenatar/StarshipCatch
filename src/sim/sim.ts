@@ -1,11 +1,12 @@
 import { Matrix4, Quaternion, Vector3 } from 'three';
 import {
-  altitude, atmosphere, clamp, DEG, fieldAccel, groundXZ, mulberry32, SHORELINE_X, smoothstep, upAt, Wind,
+  altitude, atmosphere, clamp, DEG, EARTH_SPIN, fieldAccel, groundXZ, LOCAL_ALT, mulberry32, ORBIT_ALT, R_EARTH, SHORELINE_X, smoothstep, upAt, Wind,
   type Air, type WindLevel,
 } from './world.ts';
 import { BOOSTER, boosterCdA, finEff, FUEL, powerOf, SHIP, shipCdA, type FuelMargin, type VehicleKind, type VehicleSpec } from './specs.ts';
 import { PAD1, Tower, TOWER } from './tower.ts';
 import { predict, type Prediction } from './predict.ts';
+import { coast, fromInertial, orbit, spin, state, timeToDescend, toInertial, type Orbit } from './orbit.ts';
 import { scoreCatch, type CatchReport } from './score.ts';
 
 export type SasMode = 'hold' | 'node' | 'pro' | 'retro' | 'up' | 'belly';
@@ -27,7 +28,13 @@ export interface Inputs {
 
 export interface EngineState { level: number; on: boolean; delay: number }
 
-export interface SimOptions { scenario: VehicleKind; wind?: WindLevel; seed?: number; fuel?: FuelMargin }
+/** A vehicle already in flight, on its own: where it is in the tower frame, and what is left in the tanks. */
+export interface Start { met: number; pos: Vector3; vel: Vector3; q: Quaternion; w?: Vector3; prop: number; propStart?: number }
+export interface SimOptions {
+  scenario: VehicleKind; wind?: WindLevel; seed?: number; fuel?: FuelMargin;
+  /** Begin from here instead of the scenario's usual opening. */
+  from?: Start;
+}
 
 export const DT = 1 / 120;
 const HOT_STAGE = 2.6;
@@ -36,12 +43,15 @@ const SHIP_STACK_MASS = 1_720e3;
 const v1 = new Vector3(), v2 = new Vector3(), v3 = new Vector3(), v4 = new Vector3();
 const q1 = new Quaternion(), q2 = new Quaternion();
 const m1 = new Matrix4();
+const orb = state();
 const X = new Vector3(1, 0, 0), Y = new Vector3(0, 1, 0), Z = new Vector3(0, 0, 1);
 
 export class Sim {
   readonly spec: VehicleSpec;
   readonly wind: Wind;
-  readonly tower = new Tower();
+  tower = new Tower();
+  /** False when another vehicle has the use of a shared tower. */
+  drivesTower = true;
   readonly rng: () => number;
 
   // rigid body; pos is the centre of mass
@@ -116,7 +126,11 @@ export class Sim {
     this.spec = opts.scenario === 'booster' ? BOOSTER : SHIP;
     this.engines = this.spec.engines.map(() => ({ level: 0, on: false, delay: 0 }));
     const j = () => this.rng() * 2 - 1;
-    if (opts.scenario === 'booster') {
+    if (opts.from) {
+      const f = opts.from;
+      this.met = f.met; this.prop = f.prop; this.pos.copy(f.pos); this.vel.copy(f.vel); this.q.copy(f.q); if (f.w) this.w.copy(f.w);
+      this.target.copy(this.q); this.latched = true;
+    } else if (opts.scenario === 'booster') {
       this.met = 144; this.prop = FUEL[this.fuel][opts.scenario]; this.separated = false;
       const gamma = 31 * DEG;
       this.place(57_000 + j() * 900, 65_000, 500 + j() * 500);
@@ -144,10 +158,11 @@ export class Sim {
       this.bellyAttitude(this.q, this.vel);
       this.input.throttle = 0.6; this.group = 3;
     }
-    this.propStart = this.prop;
+    this.propStart = opts.from?.propStart ?? this.prop;
     this.refresh();
     this.xRef.copy(X).applyQuaternion(this.q);
-    this.pred = predict(this);
+    if (opts.from) this.updateGuidance(); // whoever takes over needs the target at once
+    else this.pred = predict(this);
   }
 
   /** A vehicle already resting on the arms, for the menu scene. */
@@ -262,6 +277,11 @@ export class Sim {
     return this.speedAir > 12 ? out.copy(this.va).normalize() : out.copy(this.up).negate();
   }
   private get speedAir() { return this.va.length(); }
+  /** Direction of travel for prograde and retrograde: along the orbit once in space, through the air below. */
+  private travel(out: Vector3) {
+    if (this.alt < ORBIT_ALT) return this.flowDir(out);
+    return out.copy(this.vel).add(v4.set(this.pos.x, this.pos.y + R_EARTH, this.pos.z).cross(EARTH_SPIN).negate()).normalize();
+  }
 
   private bellyAttitude(out: Quaternion, vel: Vector3, roll = 0) {
     const d = v1.copy(vel).normalize();
@@ -287,8 +307,8 @@ export class Sim {
     const n = new Vector3();
     if (this.mode === 'up') n.copy(this.up);
     else if (this.mode === 'node' && this.node.lengthSq() > 1) n.copy(this.node).normalize();
-    else if (this.mode === 'pro') this.flowDir(n);
-    else this.flowDir(n).negate();
+    else if (this.mode === 'pro') this.travel(n);
+    else this.travel(n).negate();
     // tilt away from the reference, relative to the way the camera is looking
     const s = Math.sin(I.viewAz), c = Math.cos(I.viewAz);
     v1.set(s * I.pitch + c * I.yaw, 0, -c * I.pitch + s * I.yaw);
@@ -498,8 +518,15 @@ export class Sim {
 
     // integrate
     fieldAccel(this.pos, this.vel, this.acc).addScaledVector(F, 1 / m);
-    this.vel.addScaledVector(this.acc, dt);
-    this.pos.addScaledVector(this.vel, dt);
+    if (this.alt > LOCAL_ALT) {
+      // in space small errors have hours to add up, so step from the middle of the interval
+      const pm = v2.copy(this.pos).addScaledVector(this.vel, dt / 2), vm = v3.copy(this.vel).addScaledVector(this.acc, dt / 2);
+      fieldAccel(pm, vm, this.acc).addScaledVector(F, 1 / m);
+      this.pos.addScaledVector(vm, dt); this.vel.addScaledVector(this.acc, dt);
+    } else {
+      this.vel.addScaledVector(this.acc, dt);
+      this.pos.addScaledVector(this.vel, dt);
+    }
     const w = this.w;
     w.x += ((M.x - (I.z - I.y) * w.y * w.z) / I.x) * dt;
     w.y += ((M.y - (I.x - I.z) * w.z * w.x) / I.y) * dt;
@@ -541,8 +568,41 @@ export class Sim {
     this.updateGuidance();
   }
 
+  // --- orbit -----------------------------------------------------------------------------------
+
+  /** The path it would follow with the engines off, seen from space. */
+  orbit(): Orbit { return orbit(toInertial(this.pos, this.vel, this.met)); }
+  /** Going round, not coming down: there is no landing point to predict. */
+  get orbiting() { return this.alt > 100e3 && this.orbit().peri > 90e3; }
+
+  /** Seconds it can jump ahead without missing anything: none under power, turning or in the air. */
+  coastLimit(): number {
+    if (this.finished || !this.separated || this.ignited || this.lit > 0 || this.alt < ORBIT_ALT) return 0;
+    return timeToDescend(toInertial(this.pos, this.vel, this.met), ORBIT_ALT);
+  }
+  /** Jump ahead along the orbit by up to dt seconds, exactly, however long. Returns how far it went. */
+  coast(dt: number): number {
+    const T = Math.min(dt, this.coastLimit()); if (!(T > 0)) return 0;
+    const s = toInertial(this.pos, this.vel, this.met, orb);
+    this.idle(T);
+    fromInertial(coast(s, T, s), this.met, this.pos, this.vel);
+    // it stops turning, and keeps pointing at the same stars unless told to follow something
+    const g = spin(-T); this.q.premultiply(q1.setFromAxisAngle(g.axis, g.angle)); this.xRef.applyAxisAngle(g.axis, g.angle); this.lift.applyAxisAngle(g.axis, g.angle);
+    this.w.set(0, 0, 0); this.gimbal.set(0, 0, 0); this.surf.set(0, 0, 0); this.jets.set(0, 0, 0);
+    this.refresh();
+    if (this.sas && (this.mode === 'pro' || this.mode === 'retro' || this.mode === 'up')) {
+      const n = new Vector3(); if (this.mode === 'up') n.copy(this.up); else { this.travel(n); if (this.mode === 'retro') n.negate(); }
+      this.q.premultiply(q1.setFromUnitVectors(v1.copy(Y).applyQuaternion(this.q), n)).normalize(); this.xRef.copy(X).applyQuaternion(this.q);
+    }
+    this.target.copy(this.q); this.latched = true;
+    this.thrust = 0; this.gLoad = 0; this.predAt = 0;
+    return T;
+  }
+  /** Let the clock run and nothing else. */
+  idle(dt: number) { this.t += dt; this.met += dt; }
+
   private stepOther(dt: number) {
-    if (this.spec.kind !== 'booster') return;
+    if (this.spec.kind !== 'booster' || this.opts.from) return;
     const o = this.other;
     upAt(o.pos, v2);
     const vs = o.vel.dot(v2);
@@ -568,6 +628,7 @@ export class Sim {
   // --- tower -----------------------------------------------------------------------------------
 
   private updateTower(dt: number) {
+    if (!this.drivesTower) return;
     const s = this.spec;
     const c = this.pointAt(s.catchY, v2);
     const dy = c.y - this.tower.railY;
@@ -670,8 +731,8 @@ export class Sim {
     if (this.finished) return;
     if (this.t < this.predAt) return;
     this.predAt = this.t + (this.alt < 3000 ? 0.1 : 0.2);
-    this.pred = predict(this);
-    const pr = this.pred;
+    if (this.orbiting) { this.pred = null; this.node.set(0, 0, 0); return; }
+    const pr = this.pred = predict(this);
     if (this.spec.kind === 'booster' && this.alt > 20000) {
       // horizontal velocity change that moves the impact point onto the aim point
       const g = groundXZ(this.pos);
