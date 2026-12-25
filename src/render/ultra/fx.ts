@@ -68,7 +68,7 @@ void thin(vec2 q, float s, vec3 rd, float w, inout vec3 em, inout float ab) {
   float dens = (core * 1.0 + shell * 0.30) * feather * fil * petals * fall * uPower * w;
   // recombination glow: near-white at the lip, through lilac to a deep blue as it cools
   // dissolve well inside the box that bounds the march
-  float room = smoothstep(1.0, 0.62, rr / uBoxB.x) * smoothstep(1.0, 0.55, s / -uBoxA.y); dens *= room;
+  float room = smoothstep(1.0, 0.62, rr / uBoxB.x) * smoothstep(1.0, 0.55, s / -uBoxA.y) * exp(-s / 125.0); dens *= room;
   vec3 c = mix(vec3(1.0, 0.88, 0.94), vec3(0.42, 0.52, 1.0), smoothstep(0.0, 1.5, lg)); c = mix(c, vec3(0.20, 0.32, 0.95), smoothstep(1.2, 2.8, lg));
   em += c * dens * 11.0;
   // spent gas and ice haze in full sun
@@ -200,13 +200,17 @@ void main() {
     float front = smoothstep(0.10, 0.80, face), wide = smoothstep(-0.12, 0.70, face), streak = 0.62 + 0.80 * smoothstep(0.35, 0.75, st1 * 0.5 + st2 * 0.5);
     // thin sheet: faint looked through, blinding looked along
     float k1 = exp(-pow(o2 / 0.55, 1.2)) * front, k2 = exp(-o2 / 2.6) * front, k3 = exp(-o2 / 8.5) * wide * smoothstep(0.3, 2.6, o2);
+    // a sheet of glowing gas is seen edge-on at the limb and through its thinnest side face-on
+    float graze = 1.0 - abs(dot(rd.xz, p.xz) / max(r, 0.01)), limb = mix(0.16, 1.0, graze * graze); k1 *= mix(0.55, 1.15, graze); k2 *= limb; k3 *= limb;
     float ends = 1.0 + 1.3 * smoothstep(41.0, 51.0, p.y) + 0.6 * smoothstep(5.0, 0.0, p.y);
-    vec3 e = mix(vec3(1.0, 0.46, 0.26), vec3(1.0, 0.84, 0.76), uHot * 0.8) * k1 * streak * (0.40 + 0.95 * face * face) * 0.70 * ends + mix(vec3(1.0, 0.34, 0.24), vec3(1.0, 0.30, 0.62), smoothstep(0.0, 2.5, o2)) * k2 * (0.35 + 1.0 * big) * mix(0.075, 0.20, smoothstep(0.3, 2.5, o2)) * ends + vec3(0.55, 0.20, 0.95) * k3 * (0.35 + 1.1 * big) * 0.036;
+    vec3 e = mix(vec3(1.0, 0.46, 0.26), vec3(1.0, 0.84, 0.76), uHot * 0.8) * k1 * streak * (0.40 + 0.95 * face * face) * 0.70 * ends + mix(vec3(1.0, 0.34, 0.24), vec3(1.0, 0.30, 0.62), smoothstep(0.0, 2.5, o2)) * k2 * (0.35 + 1.0 * big) * mix(0.075, 0.20, smoothstep(0.3, 2.5, o2)) * ends + vec3(0.55, 0.20, 0.95) * k3 * (0.35 + 1.1 * big) * 0.050;
+    // from behind, the layer shows as a thin envelope round the whole outline
+    float halo = exp(-o2 / 3.0) * smoothstep(-1.15, 0.1, face) * graze * graze * (0.4 + 1.0 * big); e += vec3(1.0, 0.36, 0.40) * halo * 0.095;
     // torn off the skirt and flap roots, drawn out down the wake and breaking up
     float bk = max(-dot(p, fp), 0.0), ry = p.y + 1.5 + bk * (drift + 0.32), n1 = n3(vec3(p.x / 5.0, p.y / 5.0, (p.z + uTime * 44.0) / 9.0)), n2 = n3(vec3(p.x / 1.7, p.y / 1.7, (p.z + uTime * 60.0) / 3.6));
     float rib = exp(-pow(ry / (0.9 + bk * 0.055), 2.0)) * exp(-pow(dot(p, lat) / (3.3 + bk * 0.05), 4.0)) * exp(-bk / 21.0) * smoothstep(-3.0, 2.0, bk + 3.0 * front) * smoothstep(0.34 + bk * 0.006, 0.8, n1 * 0.6 + n2 * 0.4 + 0.12);
     float wake = exp(-pow(dot(p, lat) / (5.4 + bk * 0.07), 2.0)) * exp(-bk / 26.0) * smoothstep(3.5, 11.0, bk) * smoothstep(0.45, 0.85, n1 * 0.7 + n2 * 0.3) * ax;
-    e += vec3(1.0, 0.40, 0.42) * rib * 1.5 + vec3(1.0, 0.36, 0.50) * wake * 0.060;
+    e += vec3(1.0, 0.44, 0.40) * rib * 2.3 + vec3(1.0, 0.36, 0.50) * wake * 0.17;
     L += e * ax * h3 * dt; od += (k1 * 0.05 + k2 * 0.003) * ax * h3 * dt;
   }
   oCol = vec4(L * flick, 1.0 - exp(-od));
@@ -233,13 +237,13 @@ void main() {
     vec3 p = uCamL + rd * t; float r = length(p.xz), d = 0.0;
     if (uCone > 0.01) {
       // air expanding past the grid fins drops below its dew point in a skirt that snaps shut behind
-      float y = p.y - 61.5, rs = 5.2 + max(y, 0.0) * 1.05, w = n3(vec3(p.xz / 5.0, (p.y - uTime * 60.0) / 9.0));
-      d += uCone * exp(-pow((r - rs) / (0.7 + max(y, 0.0) * 0.14), 2.0)) * smoothstep(-0.5, 1.5, y) * smoothstep(13.0, 6.0, y + (w - 0.5) * 7.0) * (0.35 + 1.2 * w) * 0.42;
+      float y = p.y - 61.5, rs = 4.9 + max(y, 0.0) * 0.62, w = n3(vec3(p.xz / 5.0, (p.y - uTime * 60.0) / 9.0)), w2 = n3(vec3(p.xz / 1.6 + 0.3, (p.y - uTime * 85.0) / 5.0)), g = 0.5 + 0.5 * n3(vec3(p.xz / 13.0, uTime * 2.3));
+      d += uCone * g * exp(-pow((r - rs) / (0.45 + max(y, 0.0) * 0.16), 2.0)) * smoothstep(-0.6, 2.0, y) * smoothstep(10.0, 1.5, y + (w - 0.5) * 11.0) * smoothstep(0.30, 0.78, w * 0.6 + w2 * 0.4) * 0.17;
     }
     if (uTrail > 0.01 && p.y > 62.0) {
       // vortices off the fin tips, winding slowly as they stretch away
       float y = p.y - 65.0, a = y * 0.055 - uTime * 0.4;
-      for (int k = 0; k < 3; k++) { float b = float(k) * 1.5707963 + (k == 2 ? 3.1415926 : 0.0) + a * 0.15; vec2 c = vec2(cos(b), -sin(b)) * (9.0 + 0.012 * y) + vec2(sin(a * 5.0 + float(k)), cos(a * 5.0 + float(k))) * 0.02 * y; float rr = 0.10 + y * 0.007; d += uTrail * exp(-dot(p.xz - c, p.xz - c) / (rr * rr)) * smoothstep(0.0, 2.0, y) * exp(-y / 34.0) * (0.5 + n3(vec3(c / 9.0, (y - uTime * 40.0) / 7.0))) * 0.9; }
+      for (int k = 0; k < 3; k++) { float b = float(k) * 1.5707963 + (k == 2 ? 3.1415926 : 0.0) + a * 0.15; vec2 c = vec2(cos(b), -sin(b)) * (9.0 + 0.012 * y) + vec2(sin(a * 5.0 + float(k)), cos(a * 5.0 + float(k))) * 0.02 * y; float rr = 0.26 + y * 0.010; d += uTrail * exp(-dot(p.xz - c, p.xz - c) / (rr * rr)) * smoothstep(0.0, 2.0, y) * exp(-y / 26.0) * 0.34 * (0.5 + n3(vec3(c / 9.0, (y - uTime * 40.0) / 7.0))) * 0.9; }
     }
     float a = 1.0 - exp(-d * dt); sum += T * a; T *= 1.0 - a;
   }
@@ -252,7 +256,7 @@ export class Vapour extends Carried {
   constructor(shared: Record<string, IUniform>) { super(VAPOUR, shared, { uCone: { value: 0 }, uTrail: { value: 0 }, uSkyL: { value: new Vector3() } }, 2); }
   update(cone: number, trail: number, sky: Vector3, base: Vector3, q: Quaternion, cam: Vector3) {
     this.mesh.visible = cone > 0.01 || trail > 0.01; if (!this.mesh.visible) return;
-    const u = this.m.uniforms; u.uCone.value = cone; u.uTrail.value = trail; u.uSkyL.value.copy(sky); u.uSteps.value = 44;
+    const u = this.m.uniforms; u.uCone.value = cone; u.uTrail.value = trail; u.uSkyL.value.copy(sky); u.uSteps.value = 90;
     this.place(base, q, cam, [-22, 58, -22], [22, trail > 0.01 ? 150 : 78, 22]);
   }
 }

@@ -452,7 +452,7 @@ export class View {
     P.whiteBalance.set(lerp(1, a1.y / Math.max(a1.x, top * 0.05), wb), 1, lerp(1, a1.y / Math.max(a1.z, top * 0.05), wb));
     if (wb > 0 && this.ultra) {
       // graded much more lightly than Extreme: white cloud should look white from orbit
-      const c = smoothstep(9000, 40000, s.alt); P.whiteBalance.multiply(a1.set(lerp(1, 0.93, c), 1, lerp(1, 1.13, c)));
+      const c = smoothstep(9000, 40000, s.alt); P.whiteBalance.multiply(a1.set(lerp(1, 0.94, c), lerp(1, 1.02, c), lerp(1, 1.02, c)));
     } else if (wb > 0) {
       // up high everything runs cool, the cameras bolted to the hull most of all
       const c = smoothstep(9000, 40000, s.alt), h = this.hullCam ? 1 : 0;

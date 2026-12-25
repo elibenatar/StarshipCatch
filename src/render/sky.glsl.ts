@@ -223,7 +223,11 @@ vec3 shadeGround(vec3 rd, float t, vec2 g, vec2 gx, vec2 gy, bool rough) {
     vec3 xa = decodeAlbedo(smoothTex(tL0, ux, a, b).rgb); vec2 xm = smoothTex(tM0, ux, a, b).rg, aux = smoothTex(tXA, ux, a, b).rg;
     // restore the local contrast the satellite's optics took away
     vec3 blur = decodeAlbedo(textureGrad(tL0, ux, a + vec2(0.0030, 0.0), b + vec2(0.0, 0.0030)).rgb);
+#ifdef ULTRA
+    xa = max(xa + (xa - blur) * mix(0.62, 0.0, smoothstep(3.0, 20.0, px)), xa * 0.35);
+#else
     xa = max(xa + (xa - blur) * 0.85, xa * 0.35);
+#endif
     float n1 = noiseMix(g + 40.0, gx, gy, 47.0).g, n2 = noiseMix(g + 80.0, gx, gy, 9.0).b;
     float nz = (n1 * 0.65 + n2 * 0.35 - 0.5) * fine;
     float deep = smoothstep(0.5 - 0.10, 0.5 + 0.10, xm.x + nz * 0.5);

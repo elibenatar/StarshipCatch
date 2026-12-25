@@ -192,7 +192,7 @@ void tiles(vec2 uv, float px, float burnt, float hot, vec3 tang, vec3 upV) {
   tileN = (tang * (r - 0.5) + upV * (r2 - 0.5)) * 0.085 * smoothstep(0.14, 0.015, px) + (tang * dirE.x + upV * dirE.y) * bevel * 0.42 * (1.0 - pale)
         + (tang * (sn3(vec3(uv * 30.0, 1.0)) - 0.5) + upV * (sn3(vec3(uv * 30.0, 5.0)) - 0.5)) * 0.05 * smoothstep(0.02, 0.003, px);
   // gaps run hottest, some tiles hotter than their neighbours
-  tileG = vec3(1.0, 0.20, 0.035) * hot * (0.62 + mid * (0.9 * r * r - 0.32) + 1.3 * edge);
+  tileG = mix(vec3(1.0, 0.17, 0.03), vec3(1.0, 0.42, 0.14), clamp(hot * 0.55, 0.0, 1.0)) * hot * (0.62 + mid * (0.9 * r * r - 0.32) + 1.3 * edge);
 }
 `;
 const HEAD = 'uniform float uHeatV, uChar, uPlasma; uniform vec3 uFlowB; float cavT = 1.0, tileR; vec3 tileC, tileN, tileG;\n';
@@ -201,7 +201,8 @@ const plasmaU = () => ({ uHeatV: surf.uHeatV, uChar: surf.uChar, uPlasma: surf.u
 const PLASMA = /* glsl */ `
   float toward = dot(normalize(N0 + bend * 0.6), uFlowB);
   vec3 wash = mix(vec3(0.45, 0.06, 0.40), vec3(1.0, 0.36, 0.40), smoothstep(-0.05, 0.7, toward)) * uPlasma * smoothstep(-0.25, 0.75, toward);
-  float hot = uPlasma * pow(clamp(toward, 0.0, 1.0), 4.0);
+  // 1,400 degrees along the stagnation line, falling away quickly round the sides
+  float hot = uPlasma * (pow(clamp(toward, 0.0, 1.0), 7.0) * 2.6 + 0.10 * smoothstep(0.1, 0.8, toward));
 `;
 
 function ship() {
@@ -248,8 +249,9 @@ function flap(all: boolean) {
       bend += (vec3(sn3(P * 1.3), sn3(P * 1.3 + 4.0), 0.0) - 0.5) * 0.05;
       if (${all ? 'true' : 'N0.z > -0.5'}) {
         metalMul = 0.0; aniso = 0.0; ${PLASMA}
-        // edges meet the flow first and run hottest
-        hot = max(hot, uPlasma * smoothstep(0.55, 0.05, abs(N0.z)) * 1.5);
+        // edges meet the flow first and run hottest; the broad face only smoulders in streaks
+        float str = sn3(vec3(P.x * 0.5, P.y * 2.6, 3.0)) * 0.6 + sn3(vec3(P.x * 1.4, P.y * 8.0, 7.0)) * 0.4;
+        hot = uPlasma * (0.10 + 0.55 * smoothstep(0.45, 0.8, str) + 2.2 * smoothstep(0.60, 0.05, abs(N0.z)));
         tiles(P.xy, px, uChar, hot, tang, vec3(0.0, 1.0, 0.0));
         colMul = tileC / vec3(0.68, 0.675, 0.665); roughAdd = tileR - 0.3; bend = tileN; cav = cavT;
         glow += tileG * 0.9 + wash * (tileC * 3.0 + 0.014);

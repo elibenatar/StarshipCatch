@@ -106,6 +106,10 @@ void deck(vec3 rd, float muUp) {
   float mus = dot(normalize(uCam + rd * t0 + vec3(0.0, R_E, 0.0)), uSun);
   vec3 sun = uSunE * transTo(1800.0, mus);
   vec3 amb = uSunE * (multiAt(1800.0, mus) * 4.2 + transTo(1800.0, mus) * vec3(0.02, 0.035, 0.06)) / PI * 0.9;
+#ifdef ULTRA
+  // from high up the camera is balanced for raw sunlight on white cloud, not for its warmth through the air
+  sun = mix(sun, vec3(dot(sun, vec3(0.30, 0.55, 0.15))), 0.72 * smoothstep(9000.0, 40000.0, uAlt) * smoothstep(0.05, 0.35, mus));
+#endif
   float t = t0 + dt * jit;
   for (int i = 0; i < N; i++) {
     vec3 p = uCam + rd * t;

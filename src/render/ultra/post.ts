@@ -202,7 +202,7 @@ float luma(vec3 c) { return dot(c, vec3(0.2126, 0.7152, 0.0722)); }
 vec3 squash(vec3 c) { return c / (1.0 + luma(c)); }
 vec3 film(vec3 c) {
   // gentle S about middle grey; a real toe, and a shoulder that rolls hot colours towards white instead of clipping them
-  float l = luma(c); c = max(mix(vec3(l), c, 1.13), vec3(0.0));
+  float l = luma(c); c = max(mix(vec3(l), c, mix(1.13, 0.90, uSpace)), vec3(0.0));
   c = 0.18 * pow(c / 0.18, vec3(1.13));
   vec3 a = (c * (2.51 * c + 0.03)) / (c * (2.43 * c + 0.59) + 0.14);
   float L = luma(c), tL = (L * (2.51 * L + 0.03)) / (L * (2.43 * L + 0.59) + 0.14);
@@ -229,7 +229,7 @@ void main() {
   // contrast-adaptive sharpening, done in a compressed space so bright edges do not ring
   vec3 n = squash(textureLod(tHdr, uv + vec2(0.0, uPx.y), 0.0).rgb * uExp), s = squash(textureLod(tHdr, uv - vec2(0.0, uPx.y), 0.0).rgb * uExp), e = squash(textureLod(tHdr, uv + vec2(uPx.x, 0.0), 0.0).rgb * uExp), w = squash(textureLod(tHdr, uv - vec2(uPx.x, 0.0), 0.0).rgb * uExp), q = squash(c);
   vec3 mn = min(q, min(min(n, s), min(e, w))), mx = max(q, max(max(n, s), max(e, w)));
-  vec3 amp = sqrt(clamp(min(mn, 1.0 - mx) / max(mx, vec3(1e-4)), 0.0, 1.0)) * -0.175;
+  vec3 amp = sqrt(clamp(min(mn, 1.0 - mx) / max(mx, vec3(1e-4)), 0.0, 1.0)) * -0.135;
   q = clamp(((n + s + e + w) * amp + q) / (1.0 + 4.0 * amp), 0.0, 0.9985); c = q / max(1.0 - luma(q), 1e-3);
 
   // local exposure: squeeze the broad light levels, leave the detail on top of them alone

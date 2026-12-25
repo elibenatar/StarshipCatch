@@ -15,7 +15,7 @@ export function buildScorch(): Mesh {
       // two hard lobes north and south, where the mount lets the flow out, over a rounder stain
       float lobe = pow(abs(cos(a)), 3.0), reach = 15.0 + 30.0 * lobe * (0.55 + 0.9 * t1) + 13.0 * t2;
       float soot = smoothstep(reach + 9.0, reach * 0.35, r + (n - 0.5) * 9.0) * (0.55 + 0.45 * t2) * uBurn;
-      float clean = smoothstep(0.62, 0.8, t2) * smoothstep(6.0, 20.0, r); soot *= 1.0 - clean * 0.55;
+      soot *= 0.70 + 0.45 * sn3(vec3(sin(a) * 26.0, cos(a) * 26.0, r * 0.05 + 9.0));
       float pool = smoothstep(0.40, 0.62, n * 0.7 + n2 * 0.3 + uWet * 0.30 - r * 0.0042) * uWet * smoothstep(58.0, 40.0, r);
       vec2 j = abs(fract((P.xz + 20.0) / 7.5) - 0.5); pool = max(pool, smoothstep(0.478, 0.496, max(j.x, j.y)) * uWet * smoothstep(58.0, 40.0, r));
       colMul = mix(vec3(1.0), vec3(1.5, 1.45, 1.35), pool); roughAdd -= pool * 0.84; bend += (vec3(n2, 0.0, sn3(vec3(P.xz * 2.1, 16.0))) - 0.5) * vec3(1.0, 0.0, 1.0) * 0.05 * pool;
