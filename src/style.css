@@ -99,6 +99,7 @@ kbd { font: 600 13px/1 'Barlow Semi Condensed', sans-serif; display: inline-grid
 #menu { position: fixed; inset: 0; overflow-y: auto; display: grid; grid-template-columns: minmax(0, 500px) minmax(0, 1fr); grid-template-rows: 1fr auto; gap: 12px 40px; padding: clamp(20px, 5vh, 56px) clamp(18px, 5vw, 72px) 18px; background: linear-gradient(90deg, rgba(4, 8, 14, .9), rgba(4, 8, 14, .66) 38%, rgba(4, 8, 14, .06) 66%); }
 .pitch { align-self: center; }
 h1 { margin: 0; font-size: clamp(38px, 5.4vw, 64px); font-weight: 700; line-height: 1; letter-spacing: -.01em; }
+h1 small { display: block; margin-top: 4px; font-size: .46em; font-weight: 500; line-height: 1.15; letter-spacing: 0; color: rgba(255, 255, 255, .92); }
 .pitch > p { font-size: 19px; margin: 10px 0 22px; color: rgba(255, 255, 255, .86); }
 form { display: grid; gap: 15px; }
 .missions { display: grid; grid-template-columns: repeat(6, minmax(0, 1fr)); gap: 8px; }
@@ -225,6 +226,7 @@ footer { grid-column: 1 / -1; font-size: 13px; color: rgba(255, 255, 255, .62); 
 @media (min-width: 1181px) and (max-height: 860px) {
   #menu { padding-top: 18px; padding-bottom: 10px; row-gap: 8px; }
   #menu h1 { font-size: 46px; line-height: 1.05; }
+  #menu h1 small { display: inline-block; margin: 0 0 0 .4em; }
   #menu .pitch > p { margin-bottom: 10px; }
   #setup { gap: 9px; }
   .missions span { padding: 7px 15px; line-height: 1.35; }
