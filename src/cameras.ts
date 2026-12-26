@@ -39,6 +39,14 @@ export class Cameras {
   private floor = LOW;
   private az = 0; private el = 0.2; private fresh = true;
   private shakeT = 0;
+  /**
+   * How much of the engines' and the air's shaking reaches the camera. The fixed cameras are on steady mounts. In a launch
+   * it is all there off the pad and has nearly gone 20 seconds up, and backing the chase camera away calms it at any time.
+   */
+  private rattle(s: Sim) {
+    if (this.name === 'Tower' || this.name === 'Ground' || this.name === 'Drone') return 0;
+    return (s.stacked || s.ascending ? lerp(0.08, 1, smoothstep(20, 10, s.met)) : 1) * (this.name === 'Chase' ? Math.pow(Math.max(this.vZoom, 1), -1.5) : 1);
+  }
   /** Heading the camera looks along, for view-relative steering. */
   viewAz = 0;
 
@@ -182,10 +190,24 @@ export class Cameras {
       this.pos.copy(spot);
       const d = mid.distanceTo(spot), size = lerp(s.spec.length, STACK.length, this.tall);
       fov = clamp((2 * Math.atan((size * (name === 'Tower' ? 1.1 : 1.5)) / 2 / d)) / DEG, 0.35, name === 'Tower' ? 78 : 52);
-      if (name === 'Drone' && d < 420) { const k = smoothstep(420, 160, d); mid.lerp(new Vector3(14, 108, 0), k * 0.5); fov = lerp(fov, 46, k); }
-      this.look(mid, new Vector3(0, 1, 0), cam, fov * clamp(this.vZoom, 0.35, 2.5), s, dt * 0.4);
+      if (name === 'Drone' && d < 420 && !s.stacked) { // take in the arms as well for a catch
+         const k = smoothstep(420, 160, d); mid.lerp(new Vector3(14, 108, 0), k * 0.5); fov = lerp(fov, 46, k); }
+      this.look(mid, this.level(mid.clone().sub(spot).normalize(), cut, dt), cam, fov * clamp(this.vZoom, 0.35, 2.5), s, dt);
       this.viewAz = Math.atan2(this.fwd.x, -this.fwd.z);
     }
+  }
+
+  private readonly held = new Vector3(0, 1, 0);
+  /**
+   * Which way is up for a fixed camera looking along f. Level, except when it looks nearly straight up or down, where level
+   * swings right round as the vehicle goes over: there it keeps the roll it has, and eases back to level further on.
+   */
+  private level(f: Vector3, cut: boolean, dt: number): Vector3 {
+    const y = Math.abs(f.y), flat = y > 0.9995 ? new Vector3(0, 0, -1) : new Vector3(0, 1, 0); flat.addScaledVector(f, -flat.dot(f)).normalize();
+    const u = this.held.addScaledVector(f, -this.held.dot(f)); if (cut || u.length() < 0.05) return u.copy(flat);
+    u.normalize(); const k = smoothstep(0.985, 0.75, y), off = Math.atan2(new Vector3().crossVectors(u, flat).dot(f), clamp(u.dot(flat), -1, 1));
+    const step = off * (1 - Math.exp(-dt * 25 * k * k)), most = 0.6 * dt; // never faster than 35 degrees a second
+    return u.applyAxisAngle(f, clamp(step, -most, most)).normalize();
   }
 
   private readonly m = new Matrix4();
@@ -196,7 +218,7 @@ export class Cameras {
     cam.quaternion.setFromRotationMatrix(this.m);
     if (s && s.outcome === 'flying') {
       // airframe and sound shake
-      const k = clamp(s.thrust / 3.2e7, 0, 1) * 0.0016 * Math.min(1, s.air.rho * 2 + 0.25) + clamp(s.dynP / 1.5e5, 0, 1) * 0.0011;
+      const k = this.rattle(s) * (clamp(s.thrust / 3.2e7, 0, 1) * 0.0016 * Math.min(1, s.air.rho * 2 + 0.25) + clamp(s.dynP / 1.5e5, 0, 1) * 0.0011);
       this.shakeT += dt * 38;
       const t = this.shakeT;
       cam.rotateX((Math.sin(t * 1.3) + Math.sin(t * 2.1 + 1)) * k); cam.rotateY((Math.sin(t * 1.7 + 2) + Math.sin(t * 0.9)) * k); cam.rotateZ(Math.sin(t * 1.1) * k * 0.6);
