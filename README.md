@@ -46,6 +46,7 @@ There are three graphics levels. High Quality adds a clear winter landscape with
 | V, C, drag, scroll | Camera (chase, onboard, ship or flap, tower, ground, drone; payload and satellite in orbit), recentre, orbit, zoom |
 | M | Map of the orbit, once flying the ship, with apogee and perigee always marked. Drag turns the globe, scroll zooms, double-click the ship to follow it or elsewhere to go back to the Earth, C recentres |
 | Esc, Backspace, H | Pause, restart, hide the display |
+| Alt+F12 | Debug menu: skip to any part of the mission, reload the satellites, cheats, slow motion, live weather and time of day. Also behind the small gear on the pause screen |
 
 Dragging the chase camera makes it a free camera: it holds its heading and elevation against the horizon until C hands it back.
 In retrograde and upright modes, W A S D lean the vehicle relative to the way the camera is looking.

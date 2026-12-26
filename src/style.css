@@ -152,6 +152,24 @@ footer { grid-column: 1 / -1; font-size: 13px; color: rgba(255, 255, 255, .62); 
 .sheet .controls { justify-self: stretch; width: auto; padding: 18px 0 0; background: none; }
 .vol { display: flex; gap: 14px; align-items: center; margin-top: 16px; }
 .vol input { flex: 1; accent-color: #fff; }
+#pause > div { position: relative; }
+#gear { position: absolute; right: 10px; bottom: 10px; display: grid; place-items: center; width: 32px; min-height: 32px; padding: 0; border: 0; background: none; color: rgba(255, 255, 255, .45); }
+#gear:hover { color: #fff; }
+#debug { position: fixed; z-index: 4; left: 16px; top: 16px; width: 330px; max-height: calc(100vh - 32px); display: flex; flex-direction: column; border: 1px solid var(--line); border-radius: 8px; background: rgba(8, 13, 20, .95); font-size: 15px; line-height: 1.35; }
+#debug header { display: flex; align-items: center; justify-content: space-between; padding: 6px 6px 6px 14px; border-bottom: 1px solid var(--line); cursor: move; touch-action: none; user-select: none; }
+#debug h2 { font-size: 18px; font-weight: 600; }
+#debug header button { width: 32px; min-height: 32px; padding: 0; border: 0; background: none; font-size: 22px; line-height: 1; }
+#debug .body { overflow: auto; padding: 2px 14px 14px; scrollbar-width: thin; }
+#debug section { padding: 10px 0 12px; border-bottom: 1px solid rgba(255, 255, 255, .12); display: grid; gap: 6px; }
+#debug h3 { margin: 0; font-size: 16px; font-weight: 600; }
+#debug h4 { margin: 4px 0 0; font-size: 14px; font-weight: 400; color: var(--dim); }
+#debug .grid { display: grid; grid-template-columns: 1fr 1fr; gap: 6px; } #debug .wide { grid-column: 1 / -1; }
+#debug .body button { min-height: 30px; padding: 3px 9px; border-radius: 5px; font-size: 15px; font-weight: 500; text-align: left; }
+#debug button:disabled { opacity: .42; cursor: default; background: rgba(255, 255, 255, .06); }
+#debug .slide { display: grid; grid-template-columns: auto 1fr 52px; gap: 10px; align-items: center; color: var(--dim); } #debug .slide input { accent-color: #fff; } #debug output { text-align: right; color: #fff; }
+#debug .check { display: flex; gap: 10px; align-items: center; cursor: pointer; } #debug .check input { width: 17px; height: 17px; margin: 0; accent-color: var(--amber); }
+#debug .pick { display: flex; align-items: center; gap: 4px; } #debug .pick span { flex: 1; color: var(--dim); } #debug .pick button { padding: 3px 7px; font-size: 14px; } #debug .pick button.on { background: #fff; border-color: #fff; color: #0a0f16; }
+#debug .note { margin-top: 10px; font-size: 14px; color: var(--dim); }
 #result:focus { outline: none; }
 #result { place-items: center start; padding-left: clamp(20px, 7vw, 110px); background: linear-gradient(90deg, rgba(3, 7, 12, .72), transparent 62%); }
 #r-score { margin-top: 14px; }

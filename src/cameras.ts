@@ -110,7 +110,7 @@ export class Cameras {
     if (s.home && this.kind === 'orbit') this.index = Math.max(0, VIEWS.ship.indexOf(this.name));
     this.was = s; this.lag.multiplyScalar(Math.exp(-hand * 1.6));
     this.kind = s.ascending ? 'orbit' : s.spec.kind;
-    if (this.name === 'Ship' && !this.shipNear(s)) { this.index = 0; this.fresh = true; }
+    if ((this.name === 'Ship' && !this.shipNear(s)) || (this.name === 'Satellite' && !s.payload?.out.length)) { this.index = 0; this.fresh = true; }
     const booster = s.spec.kind === 'booster', name = this.name;
     const up = upAt(s.pos);
     // take in the ship as well while it is on top, and close in on the booster as they part

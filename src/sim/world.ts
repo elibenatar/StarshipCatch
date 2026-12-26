@@ -119,11 +119,13 @@ const WIND_SFC: Record<WindLevel, number> = { calm: 1, breezy: 7, strong: 13 };
 
 /** Steady onshore wind with a jet-stream bulge aloft, plus smooth gusts near the ground. */
 export class Wind {
-  readonly speed: number;
+  speed: number;
   private readonly dirX: number;
   private readonly dirZ: number;
   private readonly ph: number[];
-  constructor(readonly level: WindLevel, rng: () => number) {
+  /** Change the weather, from the same direction. */
+  set(level: WindLevel) { this.level = level; this.speed = WIND_SFC[level]; }
+  constructor(public level: WindLevel, rng: () => number) {
     this.speed = WIND_SFC[level];
     const a = (rng() * 2 - 1) * 0.9; // mostly from the south-east, off the Gulf
     this.dirX = -Math.cos(a) * 0.8;

@@ -38,6 +38,9 @@ export class Payload {
   /** Moving parts are out, so the engines stay off. */
   get busy() { return this.door > 0; }
 
+  /** A full load again. Those already sent out are cleared away. */
+  reload() { this.out.length = 0; this.gone = 0; this.wait = 0; }
+
   toggle() { this.wanted = !this.wanted && !this.done; }
 
   step(dt: number) {

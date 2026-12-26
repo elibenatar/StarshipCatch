@@ -40,9 +40,15 @@ export interface SimOptions {
   launch?: boolean;
   /** Begin in orbit, satellites gone, with the way home still ahead. The scenario is then the ship's. */
   orbit?: boolean;
+  /** With orbit: begin right after a launch to this height, m, satellites still aboard. */
+  loaded?: number;
   /** Begin from here instead of the scenario's usual opening. */
   from?: Start;
 }
+
+/** Switches for the debug menu. All off in a normal flight. */
+export interface Cheats { /** The tanks never run dry. */ fuel: boolean; /** Nothing it hits can hurt it. */ crash: boolean; /** Heat and air loads do no harm. */ heat: boolean }
+const HONEST: Cheats = { fuel: false, crash: false, heat: false };
 
 export const DT = 1 / 120;
 const HOT_STAGE = 2.6;
@@ -57,6 +63,7 @@ const X = new Vector3(1, 0, 0), Y = new Vector3(0, 1, 0), Z = new Vector3(0, 0, 
 export class Sim {
   spec: VehicleSpec;
   readonly wind: Wind;
+  cheats = HONEST;
   tower = new Tower();
   /** False when another vehicle has the use of a shared tower. */
   drivesTower = true;
@@ -166,8 +173,8 @@ export class Sim {
       if (f.ascent) { this.group = 3; this.mode = 'node'; this.input.throttle = 1; }
       if (this.home) { this.lift.copy(upAt(this.pos, v1)); this.group = 3; this.setMode('belly'); this.aoa = HOME.aoa; }
     } else if (opts.orbit) {
-      const o = parkingOrbit(3700 + j() * 40, 200e3 + j() * 6e3);
-      this.met = o.met; this.pos.copy(o.pos); this.vel.copy(o.vel); this.prop = FUEL[this.fuel].ship + 7e3; this.payload!.gone = BAY.count; this.orbitAt = 485;
+      const o = opts.loaded ? parkingOrbit(620, opts.loaded) : parkingOrbit(3700 + j() * 40, 200e3 + j() * 6e3);
+      this.met = o.met; this.pos.copy(o.pos); this.vel.copy(o.vel); this.prop = FUEL[this.fuel].ship + 7e3; if (!opts.loaded) this.payload!.gone = BAY.count; this.orbitAt = opts.loaded ? this.met : 485;
       this.refresh(); this.lookAlong(this.travel(v1).clone(), upAt(this.pos, v2).clone().negate()); this.mode = 'pro'; this.group = 1; this.input.throttle = 0;
     } else if (opts.launch) {
       this.met = -STACK.count; this.prop = STACK.boosterProp; this.separated = false; this.stacked = this.held = true;
@@ -522,6 +529,8 @@ export class Sim {
   private stepEngines(dt: number): number {
     const s = this.spec;
     const power = powerOf(this.input.throttle, s.minThrottle);
+    // burns as usual, so that it handles and stages as usual, but only down to a reserve
+    if (this.cheats.fuel) this.prop = Math.max(this.prop, this.stacked ? 100e3 : this.ascending ? 60e3 : this.propStart * 0.3);
     if (this.prop <= 0 && this.ignited) { this.prop = 0; this.cut(); this.say('Propellant depleted'); }
     let sum = 0, vac = 0, i = 0;
     for (const e of this.engines) {
@@ -827,7 +836,7 @@ export class Sim {
           const gap = this.tower.inner(side, c.x) - (sg * c.z + s.radius);
           if (gap < 0) {
             const into = sg * vc.z;
-            if (gap < -1.6 || into > 4.5) { this.crash('Hit the tower arms'); return; }
+            if (gap < -1.6 || into > 4.5) { if (this.crash('Hit the tower arms')) return; continue; }
             add(new Vector3(0, 0, -sg * clamp(-gap * 1.1e6 + into * 4e5, 0, 3e6)), c);
           }
         }
@@ -855,7 +864,7 @@ export class Sim {
         const c = this.pointAt(s.catchY, new Vector3());
         this.touch = { x: c.x - TOWER.catchX, z: c.z, tilt: this.tilt, roll: this.rollError };
         this.events.push({ type: 'contact', v: this.touchV });
-        if (this.touchV > 6.5) { this.crash('Came down too hard and broke the arms'); return; }
+        if (this.touchV > 6.5 && this.crash('Came down too hard and broke the arms')) return;
       }
       const N = clamp(sink * k - vp.y * cd, 0, W * 4);
       this.pinLoad[side] = N;
@@ -916,6 +925,7 @@ export class Sim {
 
   private limits(dt: number) {
     if (this.finished) return;
+    if (this.cheats.heat) { this.loadTime = this.heatDamage = 0; return; }
     const vb = v1.copy(this.va).applyQuaternion(q1.copy(this.q).invert());
     const V = Math.max(vb.length(), 1);
     if (this.stacked) {
@@ -938,14 +948,16 @@ export class Sim {
     }
   }
 
-  crash(reason: string) {
-    if (this.isGone) return;
+  /** Lose the vehicle. Returns false when a cheat saved it; force overrides that. */
+  crash(reason: string, force = false): boolean {
+    if (this.isGone) return true;
+    if (this.cheats.crash && !force) return false;
     const g = groundXZ(this.pos);
     const water = g.x > SHORELINE_X && this.alt < 100;
     this.outcome = 'crashed'; this.endT = this.t; this.crashReason = reason;
     for (const e of this.engines) { e.on = false; e.level = 0; }
     this.ignited = false; this.thrust = 0;
-    this.events.push({ type: 'crash', reason, water, pos: this.pos.clone(), vel: this.vel.clone() });
+    this.events.push({ type: 'crash', reason, water, pos: this.pos.clone(), vel: this.vel.clone() }); return true;
   }
 
   private collide() {
@@ -959,12 +971,16 @@ export class Sim {
       for (const b of [{ x: 0, z: 0, half: TOWER.half, height: TOWER.height }, PAD1]) {
         const dx = Math.max(Math.abs(p.x - b.x) - b.half, 0), dz = Math.max(Math.abs(p.z - b.z) - b.half, 0);
         if (p.y < b.height && Math.hypot(dx, dz) < s.radius - 0.3) {
-          this.crash(b === PAD1 ? 'Hit the Pad 1 tower' : 'Hit the tower');
-          return;
+          if (this.crash(b === PAD1 ? 'Hit the Pad 1 tower' : 'Hit the tower')) return;
         }
       }
     }
     if (this.outcome === 'caught') return;
+    if (low <= 0 && this.cheats.crash) {
+      // stand on whatever is there: out of it, no longer sinking, and soon at rest
+      this.pos.addScaledVector(this.up, -low); if (this.vs < 0) this.vel.addScaledVector(this.up, -this.vs);
+      this.vel.multiplyScalar(0.97); this.w.multiplyScalar(0.97); return;
+    }
     if (low <= 0) {
       const soft = -this.vs < 9 && this.hs < 9;
       if (g.x > SHORELINE_X) {

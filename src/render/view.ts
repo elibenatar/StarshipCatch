@@ -50,7 +50,7 @@ export class View {
   private readonly sunLight = new DirectionalLight(0xffffff, 1);
   private readonly fire = new PointLight(0xffb27a, 0, 0, 2);
   private readonly floods: SpotLight[] = [];
-  private tod: TimeOfDay = 'dawn';
+  tod: TimeOfDay = 'dawn';
   private extreme = false;
   private ultra = false;
   /** Built the first time Ultra is chosen. */
@@ -213,6 +213,11 @@ export class View {
     this.particles.clear(); this.steam.clear(); this.jets.fit(s.spec.kind); this.burnT = 0; this.after = 0; this.wasLit = false; this.linger = 0;
     this.acc = { dust: 0, rcs: 0, stage: 0, vent: 0, burn: 0, jet: 0, jet2: 0, grit: 0, ember: 0 };
     surf.uScorch.value = s.spec.kind === 'booster' ? 0.55 : 0.3;
+    this.weather(s);
+  }
+
+  /** The cloud that goes with the wind. */
+  weather(s: Sim) {
     this.pipe.u.uCover.value = { calm: this.extreme ? 0.35 : 0.36, breezy: 0.45, strong: 0.55 }[s.wind.level];
   }
 

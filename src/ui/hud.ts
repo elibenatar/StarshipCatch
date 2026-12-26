@@ -52,7 +52,7 @@ export class Hud {
     this.ownDots = [...$('own-eng').querySelectorAll<SVGElement>('.en')];
     const rows: [string, string, 'text' | 'bar'][] = b
       ? [['Speed', 'o-speed', 'text'], ['Altitude', 'o-alt', 'text']]
-      : s.ascending ? [['High point', 'w-apo', 'text'], ['Low point', 'w-peri', 'text'], [s.orbitAt >= 0 ? 'Speed to lose' : 'Speed to add', 'w-dv', 'text'], ['Load', 'w-g', 'text'], ...(s.mate ? [['Super Heavy', 'w-mate', 'text'], ['Satellites', 'w-sats', 'text']] as [string, string, 'text'][] : [])]
+      : s.ascending ? [['High point', 'w-apo', 'text'], ['Low point', 'w-peri', 'text'], [s.orbitAt >= 0 ? 'Speed to lose' : 'Speed to add', 'w-dv', 'text'], ['Load', 'w-g', 'text'], ...(s.mate ? [['Super Heavy', 'w-mate', 'text']] as [string, string, 'text'][] : []), ...(s.mate || s.payload?.left ? [['Satellites', 'w-sats', 'text']] as [string, string, 'text'][] : [])]
       : [['Angle of attack', 'aoa', 'text'], ['Mach', 'mach', 'text'], ['Load', 'gload', 'text'], ['Heating', 'heat', 'bar'], ['Heat shield', 'shield', 'bar']];
     const dl = $('second'); dl.replaceChildren();
     const head = document.createElement('dd'); head.className = 'head'; head.id = 'o-head'; head.textContent = !b ? (s.ascending ? 'To orbit' : 'Re-entry') : s.stacked ? 'Starship, on top' : 'Starship, to orbit'; dl.append(head);
@@ -128,7 +128,7 @@ export class Hud {
     } else if (s.ascending) {
       const o = s.orbit(), g = insertion(s).gap, m = s.mate;
       set('w-apo', km(o.apo)); set('w-peri', km(o.peri)); set('w-dv', s.orbitAt >= 0 ? (s.payload?.done && s.way ? `${Math.round(Math.max(s.toSlow, 0))} m/s` : 'None') : `${Math.round(Math.max(g, 0)).toLocaleString('en-US')} m/s`); set('w-g', `${s.gLoad.toFixed(1)} g`);
-      if (m) set('w-sats', `${s.payload?.left ?? 0} aboard`); set('o-head', s.orbitAt < 0 ? 'To orbit' : s.way || !s.drop ? 'In orbit' : 'Coming home'); if (m) set('w-mate', m.outcome === 'caught' ? 'Caught' : m.finished ? 'Lost' : m.alt > 45e3 || m.vs > 0 ? 'Flying home' : m.ignited ? 'Landing burn' : 'Falling to the tower');
+      if ($('w-sats')) set('w-sats', `${s.payload?.left ?? 0} aboard`); set('o-head', s.orbitAt < 0 ? 'To orbit' : s.way || !s.drop ? 'In orbit' : 'Coming home'); if (m) set('w-mate', m.outcome === 'caught' ? 'Caught' : m.finished ? 'Lost' : m.alt > 45e3 || m.vs > 0 ? 'Flying home' : m.ignited ? 'Landing burn' : 'Falling to the tower');
     } else {
       set('aoa', `${((s.mode === 'belly' ? s.aoa : Math.acos(clamp(new Vector3(0, 1, 0).applyQuaternion(s.q).dot(s.va) / Math.max(s.va.length(), 1), -1, 1))) / DEG).toFixed(0)}°`);
       set('mach', s.mach.toFixed(s.mach < 10 ? 1 : 0)); set('gload', `${s.gLoad.toFixed(1)} g`);
