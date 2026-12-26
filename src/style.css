@@ -24,7 +24,8 @@ kbd { font: 600 13px/1 'Barlow Semi Condensed', sans-serif; display: inline-grid
 #hud { --dim: rgba(255, 255, 255, .8); position: fixed; inset: 0; pointer-events: none; transition: opacity .3s; text-shadow: 0 1px 3px rgba(0, 0, 0, .7); }
 #hud.off { opacity: 0; visibility: hidden; }
 #world { position: absolute; inset: 0; width: 100%; height: 100%; }
-#map { position: absolute; left: 50%; top: 146px; transform: translateX(-50%); width: min(60vw, 130vh - 500px); height: calc(100vh - 416px); min-width: 300px; min-height: 260px; border-radius: 12px; background: rgba(4, 8, 13, .86); }
+#map { position: absolute; inset: 0; width: 100%; height: 100%; background: #04080d; pointer-events: auto; touch-action: none; cursor: grab; }
+#map:active { cursor: grabbing; }
 #hud h2 { font-size: 15px; font-weight: 500; line-height: 1.2; color: var(--dim); }
 #hud i { font-style: normal; }
 #top { position: absolute; top: 14px; left: 50%; transform: translateX(-50%); width: min(620px, 56vw); display: grid; justify-items: center; text-align: center; }

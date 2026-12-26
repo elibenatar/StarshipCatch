@@ -84,7 +84,7 @@ class Game {
   private ema = 16; private slowFor = 0; private fastFor = 0; private raiseAfter = 10;
 
   constructor(readonly pipe: Pipeline, readonly view: View) {
-    this.cams = new Cameras($('view'));
+    this.cams = new Cameras($('view')); this.hud.mapCam.listen($('map'), (t) => this.hud.callout(t));
     this.input = new Input(() => (this.state === 'fly' ? this.sim : null), (a) => this.action(a), () => this.ap !== null);
     this.hud.onAuto = () => this.action({ type: 'autopilot' }); this.hud.onAssist = () => this.action({ type: 'assist' });
     this.setup = { scenario: 'booster', tod: 'dawn', wind: 'calm', fuel: 'extra', quality: 'high', guidance: true, assist: true, ...savedSetup() };
@@ -192,7 +192,7 @@ class Game {
     this.sound.start();
     if (!same) this.seed++;
     this.sim = new Sim({ scenario: craft(this.setup.scenario), launch: fromPad(this.setup.scenario), orbit: this.setup.scenario === 'home', wind: this.setup.wind, fuel: this.setup.fuel, seed: this.seed });
-    this.demo = this.assisted = demo; this.flight = null; this.hud.map = false; this.upFor = 0; this.record = null; this.watched = '';
+    this.demo = this.assisted = demo; this.flight = null; this.hud.map = false; this.hud.mapCam.reset(); this.upFor = 0; this.record = null; this.watched = '';
     if (this.setup.scenario === 'home') { this.flight = new Flight(); this.flight.add('Starship', this.sim); }
     this.ap = demo ? new Autopilot(this.sim) : null;
     this.view.globe = toSpace(this.setup.scenario) || this.setup.scenario === 'home'; this.view.epoch = this.setup.scenario === 'home' ? LANDS : 0; if (this.view.globe) void this.pipe.loadGlobe();
@@ -226,7 +226,7 @@ class Game {
         this.hud.callout(`HUD Assist ${this.hud.assist ? 'on' : 'off'}`); break;
       case 'restart': this.begin(this.demo, true); break;
       case 'camera': this.cams.next(this.sim); this.pipe.cutHistory(); this.hud.callout(`${this.cams.name} camera`); break;
-      case 'recentre': this.cams.recentre(); break;
+      case 'recentre': if (this.hud.mapUp(this.sim)) this.hud.mapCam.recentre(); else this.cams.recentre(); break;
       case 'switch': this.swap(); break;
       case 'map': if (this.sim.ascending || this.sim.home) this.hud.map = !this.hud.map; else this.hud.callout('The map opens once you are flying the ship to orbit'); break;
       case 'hud': this.hud.visible = !this.hud.visible; this.hud.update(this.sim, 0, 0, this.pipe.camera, this.cams.pos, 1, null); break;
@@ -257,7 +257,7 @@ class Game {
     const was = f.current, auto = this.ap; this.input.release(); const I = was.sim.input; I.pitch = I.yaw = I.roll = 0;
     was.pilot = was.sim.finished ? null : auto ?? new Autopilot(was.sim);
     this.ap = auto ? to.pilot ?? new Autopilot(to.sim) : null; to.pilot = null; f.active = f.craft.indexOf(to); this.sim = to.sim;
-    this.warp = Math.min(this.warp, 8); this.hud.map = false; this.view.follow(to.sim); this.hud.build(to.sim); this.cams.reset(); this.pipe.cutHistory();
+    this.warp = Math.min(this.warp, 8); this.hud.map = false; this.hud.mapCam.reset(); this.view.follow(to.sim); this.hud.build(to.sim); this.cams.reset(); this.pipe.cutHistory();
     this.hud.callout(this.ap ? `${to.name}, on autopilot` : `You have ${to.name}`);
   }
 
@@ -314,11 +314,13 @@ class Game {
     this.view.hullCam = this.cams.hull;
     this.view.update(s, simDt, this.cams.pos, this.cams.fwd);
     this.pipe.sunVisible += ((this.view.sunClear(s, this.cams.pos) ? 1 : 0) - this.pipe.sunVisible) * Math.min(1, dt * 14);
-    this.pipe.render(this.cams.pos, this.view.origin, this.view.time);
+    // the map covers everything, so there is no need to draw what is behind it
+    const map = (this.state === 'fly' || this.state === 'pause') && this.hud.mapUp(s); if (this.mapWas && !map) this.pipe.cutHistory(); this.mapWas = map;
+    if (!map) this.pipe.render(this.cams.pos, this.view.origin, this.view.time);
     if (this.state === 'fly' || this.state === 'pause') this.hud.update(s, dt, this.cams.viewAz, this.pipe.camera, this.cams.pos, this.warp, this.ap?.status ?? null);
     else $('hud').classList.add('off');
     this.sound.update(this.state === 'menu' ? null : s, this.cams.pos.distanceTo(s.pos), this.cams.name === 'Onboard' || this.cams.name === 'Flap', this.state === 'pause');
-    this.adapt(real);
+    if (!map) this.adapt(real);
     this.readout(real);
   }
 
@@ -339,6 +341,7 @@ class Game {
     for (let i = 0; i < n; i++) { if (this.ap && i > 0) this.ap.update(); if (f) f.step(h); else this.sim.step(h); }
   }
 
+  private mapWas = false;
   private perf = { t: 0, n: 0, gpu: 0, g: 0 };
   /** F2: frame rate, the card's own time per frame, and the size being drawn. */
   private readout(real: number) {

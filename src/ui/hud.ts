@@ -6,6 +6,7 @@ import { climbAngle, reserve, STACK } from '../sim/ascent.ts';
 import { insertion, TARGET } from '../sim/insertion.ts';
 import { pointing, untilBurn } from '../sim/guide.ts';
 import { drawMap, km } from './map.ts';
+import { MapCam } from './mapcam.ts';
 import { powerOf, type EngineDef } from '../sim/specs.ts';
 import { MODE_KEYS } from '../input.ts';
 import { drawNavball, fit } from './navball.ts';
@@ -138,7 +139,7 @@ export class Hud {
 
     drawNavball($<HTMLCanvasElement>('ball'), s, this.guidance && (booster || (s.ascending && (s.orbitAt < 0 || pointing(s) !== null))));
     const c = s.pointAt(s.spec.catchY), close = s.separated && !s.ascending && Math.hypot(c.x - TOWER.catchX, c.z) < 330 && s.alt < 900;
-    this.mapped(s);
+    this.mapped(s, dt);
     if (s.ascending) this.around(s); else if (close) this.arms(s, c, viewAz); else this.impact(s, viewAz);
     this.markers(s, cam, camPos, close);
     this.slow -= dt;
@@ -147,13 +148,16 @@ export class Hud {
 
   /** The map is open. */
   map = false;
-  private mapped(s: Sim) {
-    const c = $<HTMLCanvasElement>('map'), on = this.map && (s.ascending || s.home); if (c.hidden === on) c.hidden = !on;
-    if (on) { const [x, w, h] = fit(c); x.clearRect(0, 0, w, h); drawMap(x, w, h, s, true); }
+  readonly mapCam = new MapCam();
+  /** Whether the map covers the flight view. */
+  mapUp(s: Sim) { return this.visible && this.map && (s.ascending || s.home); }
+  private mapped(s: Sim, dt: number) {
+    const c = $<HTMLCanvasElement>('map'), on = this.mapUp(s); if (c.hidden === on) c.hidden = !on;
+    if (on) { const [x, w, h] = fit(c); x.clearRect(0, 0, w, h); drawMap(x, w, h, s, this.mapCam, dt); }
   }
   /** Side panel on the way to orbit: the Earth and the path round it. */
   private around(s: Sim) {
-    const [x, w, h] = fit($<HTMLCanvasElement>('panel')); x.clearRect(0, 0, w, h); drawMap(x, w, h, s, false);
+    const [x, w, h] = fit($<HTMLCanvasElement>('panel')); x.clearRect(0, 0, w, h); drawMap(x, w, h, s);
     const o = s.orbit(), up = s.orbitAt >= 0 && o.peri > 100e3, r = s.met - s.orbitAt;
     if (s.orbitAt >= 0 && !up) { this.side('Way down', s.drop ? `Lands in ${Math.round(s.drop.t / 60)} min` : 'Slowing down', '', 'M opens the map'); return; }
     this.side(up ? 'In orbit' : 'Path', up ? `${km(o.peri)} by ${km(o.apo)}` : o.peri > 0 ? 'Nearly there' : 'Not in orbit yet', up ? GOOD : '', up ? (r > o.period ? `${(r / o.period).toFixed(1)} times round` : `Once round in ${Math.round(o.period / 60)} min`) : 'M opens the map');
