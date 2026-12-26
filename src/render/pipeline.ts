@@ -51,7 +51,7 @@ vec3 marchLight(vec3 p, float h) {
 void bank(vec3 rd, float muUp) {
 #ifdef EXTREME
   if (uBank <= 0.0) return;
-  vec3 c = vec3(-560.0 + uCloudDrift.x * 0.5, 450.0, -430.0 + uCloudDrift.y * 0.5), S = vec3(1350.0, 480.0, 1050.0);
+  vec3 c = BANK_AT, S = vec3(1350.0, 480.0, 1050.0);
   vec3 o = (uCam - c) / S, d = rd / S;
   float A = dot(d, d), B = dot(o, d), C = dot(o, o) - 1.0, D = B * B - A * C;
   if (D <= 0.0) return;

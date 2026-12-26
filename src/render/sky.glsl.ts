@@ -104,15 +104,25 @@ float phaseM(float c) { return hg(c, 0.78) * 0.85 + hg(c, 0.2) * 0.15; }
 // --- clouds ----------------------------------------------------------------------------------
 #define C_BOT 1150.0
 #define C_TOP 2500.0
+// Clear air over the tower, so that a catch can be seen from the start: the line of sight down to it crosses the clouds
+// within 900 m of the pad. Taken off the noise before that is cut into clouds, with a wandering edge, so that even in an
+// overcast it is a break in the cloud and not a round hole.
+float openSky(vec2 xz) {
+  float r = length(xz); if (r > 8500.0) return 0.0;
+  vec2 p = xz + uCloudDrift; float far = smoothstep(900.0, 2600.0, r);
+  r += far * ((textureLod(tNoise, p / 15000.0 + 0.23, 0.0).r - 0.5) * 6500.0 + (textureLod(tNoise, p / 5200.0 + 0.61, 0.0).g - 0.5) * 2200.0);
+  return 1.2 * smoothstep(5200.0, 1500.0, r);
+}
 #ifdef ULTRA
 // The broad shape alone: enough for shadows and shafts, at a third of the price.
 float cloudCoverLo(vec2 xz) {
   vec2 p = xz + uCloudDrift, w = (textureLod(tNoise, p / 93000.0 + 0.71, 0.0).rg - 0.5) * 15000.0;
   float m = textureLod(tNoise, (p + w) / 61000.0, 0.0).r * 0.44 + textureLod(tNoise, (p + w * 0.4) / 17000.0 + 0.37, 0.0).g * 0.27 + textureLod(tNoise, p / 420000.0 + 0.11, 0.0).r * 0.55;
-  return smoothstep(1.03 - uCover, 1.33 - uCover, m) * gSeam;
+  return smoothstep(1.03 - uCover, 1.33 - uCover, m - openSky(xz)) * gSeam;
 }
 #endif
 float cloudCover(vec2 xz) {
+  float gap = openSky(xz); if (gap >= 1.2) return 0.0;
   vec2 p = xz + uCloudDrift;
   float a = textureLod(tNoise, p / 61000.0, 0.0).r, b = textureLod(tNoise, p / 17000.0 + 0.37, 0.0).g;
   float c = textureLod(tNoise, p / 420000.0 + 0.11, 0.0).r;
@@ -131,9 +141,9 @@ float cloudCover(vec2 xz) {
     float e2 = textureLod(tNoise, r1 / 7300.0, 0.0).b + textureLod(tNoise, r2 / 11900.0 + 0.4, 0.0).b, e3 = textureLod(tNoise, r1 / 2900.0 + 0.6, 0.0).b + textureLod(tNoise, r2 / 4700.0 + 0.2, 0.0).b;
     m += over * ((d1 - 0.5) * 0.18 - (d2 - 0.5) * 0.085 + (e2 - 1.0) * 0.26 + (e3 - 1.0) * 0.12 - 0.072);
   }
-  return smoothstep(1.03 - uCover, mix(1.33, 1.25, over) - uCover, m) * gSeam;
+  return smoothstep(1.03 - uCover, mix(1.33, 1.25, over) - uCover, m - gap) * gSeam;
 #else
-  float n = a * 0.44 + b * 0.27 + c * 0.55;
+  float n = a * 0.44 + b * 0.27 + c * 0.55 - gap;
   return smoothstep(1.04 - uCover, 1.30 - uCover, n) * gSeam;
 #endif
 }
@@ -171,15 +181,15 @@ float cirrus(vec2 xz) {
   float d = a * 0.5 + b * 0.34 + f * 0.16;
   return smoothstep(0.52, 1.05, d + (c - 0.5) * 1.0) * 0.11;
 }
-// launch smoke from a few minutes ago: a broad, soft, slightly brown bank leaning downwind
+// launch smoke from a few minutes ago: a broad, soft, slightly brown bank blowing away inland, and gone from round the tower
+#define BANK_AT vec3(-560.0 - uCloudDrift.x * 0.5, 450.0, -430.0 - uCloudDrift.y * 0.5)
 float bankDensity(vec3 p, float h) {
-  vec3 c = vec3(-560.0 + uCloudDrift.x * 0.5, 450.0, -430.0 + uCloudDrift.y * 0.5);
-  vec3 q = (vec3(p.x, h, p.z) - c) / vec3(1350.0, 480.0, 1050.0);
+  vec3 q = (vec3(p.x, h, p.z) - BANK_AT) / vec3(1350.0, 480.0, 1050.0);
   float e = 1.0 - dot(q, q);
   if (e <= 0.0) return 0.0;
   vec3 w = vec3(p.x + uCloudDrift.x * 0.5, h, p.z + uCloudDrift.y * 0.5);
   float n = textureLod(tNoise3, w / 1500.0, 0.0).r * 0.62 + textureLod(tNoise3, w / 420.0, 0.0).r * 0.38;
-  float d = e * 1.10 - (1.0 - n) * 1.34;
+  float d = e * 1.10 - (1.0 - n) * 1.34 - 1.2 * smoothstep(1000.0, 500.0, length(p.xz));
   d -= (1.0 - textureLod(tNoise3, w / 130.0, 0.0).g) * 0.12;
   return smoothstep(0.0, 0.55, d) * 0.0052 * uBank;
 }

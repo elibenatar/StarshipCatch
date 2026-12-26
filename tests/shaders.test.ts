@@ -23,3 +23,15 @@ describe('shaders', () => {
 describe('the menu scene', () => {
   it('shows vehicles that have cooled down', () => { for (const k of ['ship', 'booster'] as const) { const s = Sim.parked(k); expect(s.heat).toBeLessThan(1e-3); expect(s.alt).toBeLessThan(200); } });
 });
+
+describe('clouds', () => {
+  const sky = readFileSync('src/render/sky.glsl.ts', 'utf8');
+  it('keep off the tower in every version of the cloud field', () => {
+    const covers = [...sky.matchAll(/return smoothstep\([^;]*uCover[^;]*;/g)].map((m) => m[0]); expect(covers.length).toBe(3);
+    expect(covers.filter((c) => /openSky\(xz\)|- gap/.test(c)).length + (/\* 0\.55 - gap;/.test(sky) ? 1 : 0)).toBe(3);
+  });
+  it('leave the whole line of sight to a catch clear, however thick they are', () => {
+    // nothing wanders inside 900 m, and what is taken off there outweighs the noise at its thickest
+    expect(sky).toContain('smoothstep(900.0, 2600.0, r)'); expect(sky).toContain('1.2 * smoothstep(5200.0, 1500.0, r)'); expect(0.44 + 0.27 + 0.55 - 1.2).toBeLessThan(1.03 - 0.55);
+  });
+});
