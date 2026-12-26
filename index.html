@@ -17,17 +17,21 @@
   <div id="top">
     <section id="tel" aria-label="Flight data">
       <div class="big"><h2>Speed</h2><p><b id="speed">0</b><i>km/h</i></p></div>
-      <div class="mid"><div id="clock">T+00:00:00</div><div class="tank" id="fuel"><u><s id="prop-bar"></s></u><span id="prop"></span></div></div>
+      <div class="mid"><div id="clock">T+00:00:00</div><h2 id="b-title"></h2></div>
       <div class="big"><h2>Altitude</h2><p><b id="alt">0</b><i id="alt-u">km</i></p></div>
+      <div id="burn" role="group" aria-label="Mission step"><div><u><s id="b-fill"></s></u><p><span id="b-left"></span><span id="b-right"></span></p><strong id="b-value"></strong><p id="b-note"></p></div></div>
     </section>
     <p id="hint"></p><div id="callout" role="status"></div>
   </div>
   <dl id="second"></dl>
-  <section id="burn" aria-label="Burn counter" hidden><div><h2 id="b-title"></h2><strong id="b-value"></strong></div><u><s id="b-fill"></s></u><div><span id="b-left"></span><span id="b-right"></span></div><p id="b-note"></p></section>
   <div id="bar">
-    <section id="own" aria-label="Engines">
-      <h2 id="own-name">Super Heavy</h2>
-      <div class="eng" id="own-eng"></div>
+    <section id="own" aria-label="Engines and fuel">
+      <div><h2 id="own-name">Super Heavy</h2><div class="eng" id="own-eng"></div></div>
+      <div id="fuel">
+        <h2><svg viewBox="0 0 24 24" aria-hidden="true"><path fill="currentColor" fill-rule="evenodd" d="M4 3.5A1.5 1.5 0 0 1 5.5 2h7A1.5 1.5 0 0 1 14 3.5V12h.5a2.5 2.5 0 0 1 2.5 2.5V17a1 1 0 0 0 2 0v-6.2a2.6 2.6 0 0 1-1.5-2.35V6.3l-1.8-1.8 1.25-1.25L20.2 6.5c.5.5.8 1.2.8 1.9V17a3 3 0 0 1-6 0v-2.5a.5.5 0 0 0-.5-.5H14v6h1v2H3v-2h1zM6 4v5h6V4z"/></svg><span id="fuel-t">Fuel left</span></h2>
+        <p><b id="prop"></b><i>tonnes</i></p>
+        <u><s id="prop-bar"></s></u>
+      </div>
     </section>
     <section id="centre">
       <div class="side">

@@ -11,7 +11,7 @@ A 3D flight simulator that runs in the browser. Launch Starship from Pad 2 at St
 
 The menu sets how much propellant you start with: Realistic leaves only a small reserve after a clean flight, Extra and Generous leave more time to hover. A tighter tank scores higher.
 
-HUD Assist, on by default, draws light boxes to fly through, marks where to light the engines or flip, outlines the catch position and adds a burn counter. It is separate from the coaching text and target markers, and either can be switched off in the menu.
+HUD Assist, on by default, draws light boxes to fly through, marks where to light the engines or flip, outlines the catch position and shows the next step of the mission, with a countdown, in the panel at the top. It is separate from the coaching text and target markers, and either can be switched off in the menu.
 
 ## Run it
 

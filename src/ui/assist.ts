@@ -17,7 +17,7 @@ export class Assist {
   private camPos = new Vector3();
   private tags: { t: string; p: Pt; col: string; a: number; rank: number }[] = [];
 
-  reset() { this.guide.reset(); this.slow = 0; $('burn').hidden = true; }
+  reset() { this.guide.reset(); this.slow = 0; $('tel').classList.remove('step'); }
 
   draw(s: Sim, x: CanvasRenderingContext2D, w: number, h: number, cam: PerspectiveCamera, camPos: Vector3) {
     this.x = x; this.camPos = camPos;
@@ -47,14 +47,14 @@ export class Assist {
     x.restore();
   }
 
-  // --- burn counter -------------------------------------------------------------------------------
+  // --- mission step: the lower half of the panel at the top, folded away when nothing is coming up ---
 
   counter(s: Sim, dt: number, on: boolean) {
-    const box = $('burn'); this.slow -= dt;
+    const box = $('tel'); this.slow -= dt;
     if (on && this.slow > 0) return;
     this.slow = 0.1;
     const b = on ? burnInfo(s) : null;
-    if (box.hidden === !!b) box.hidden = !b;
+    box.classList.toggle('step', !!b);
     if (!b) return;
     const set = (id: string, t: string) => { const e = $(id); if (e.textContent !== t) e.textContent = t; };
     set('b-title', b.title); set('b-value', b.value); set('b-left', b.left); set('b-right', b.right); set('b-note', b.note);

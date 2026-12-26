@@ -99,8 +99,9 @@ export class Hud {
     set('alt-u', s.alt >= 1000 ? 'km' : 'm');
     const f = clamp(s.prop / s.propStart, 0, 1);
     $('prop-bar').style.transform = `scaleX(${f})`;
-    $('fuel').classList.toggle('low', s.prop < s.propStart * (booster ? 0.08 : s.ascending ? 0.03 : 0.25));
-    set('prop', `${(s.prop / 1000).toFixed(0)} t left`);
+    const low = s.prop < s.propStart * (booster ? 0.08 : s.ascending ? 0.03 : 0.25);
+    $('fuel').classList.toggle('low', low); set('fuel-t', s.prop <= 0 ? 'Out of fuel' : low ? 'Fuel low' : 'Fuel left');
+    set('prop', Math.round(s.prop / 1000).toLocaleString('en-US'));
     s.engines.forEach((e, i) => this.ownDots[i]?.classList.toggle('lit', e.level > 0.05));
 
     set('vs', `${s.vs < 0 ? '−' : '+'}${Math.abs(s.vs).toFixed(Math.abs(s.vs) < 20 ? 1 : 0)} m/s`);
