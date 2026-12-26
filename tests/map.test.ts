@@ -1,9 +1,11 @@
 import { describe, expect, it } from 'vitest';
 import { Vector3 } from 'three';
 import { MapCam } from '../src/ui/mapcam.ts';
-import { inside, outline, shores } from '../src/ui/map.ts';
+import { drawMap, inside, outline, shores } from '../src/ui/map.ts';
 import { LAND } from '../src/ui/land.ts';
 import { earthAxes } from '../src/sim/orbit.ts';
+import { Sim } from '../src/sim/sim.ts';
+import { Autopilot } from '../src/sim/autopilot.ts';
 
 const r = new Vector3(0, 6571e3, 0), n = new Vector3(0.2, 0, -1).normalize(), DEG = Math.PI / 180;
 const run = (c: MapCam, t = 2, at = r) => { for (let i = 0; i < t * 60; i++) c.update(1 / 60, at, n); };
@@ -61,4 +63,22 @@ describe('land on the map', () => {
     }
     expect(wrong / all).toBeLessThan(0.001); // a spot right on a shore may go either way
   }, 60000);
+});
+
+describe('apogee and perigee on the map', () => {
+  /** Draw the map on nothing, and hear what was written where. */
+  const written = (s: Sim, cam: MapCam | null) => {
+    const out: { t: string; x: number; y: number }[] = []; let tips = 0;
+    const x = new Proxy({ measureText: (t: string) => ({ width: t.length * 7.5 }), createRadialGradient: () => ({ addColorStop() {} }), fillText: (t: string, a: number, b: number) => { out.push({ t, x: a, y: b }); }, closePath: () => { tips++; } } as Record<string, unknown>, { get: (o, k: string) => o[k] ?? (() => {}), set: () => true });
+    drawMap(x as unknown as CanvasRenderingContext2D, cam ? 1600 : 200, cam ? 900 : 196, s, cam, 0.02); return { out, tips };
+  };
+  const check = (s: Sim, when: string) => { for (const turn of [0, 300, 600, 900, 901]) { const c = new MapCam(); written(s, c); if (turn > 900) c.scroll(-1e4); if (turn > 900) for (let i = 0; i < 60; i++) written(s, c); if (turn) { c.R = 300; c.drag(turn, 60); } const { out } = written(s, c); for (const w of ['Apogee', 'Perigee']) { const l = out.filter((o) => o.t.startsWith(w)); expect(l.length, `${w}, ${when}, turned ${turn}`).toBe(1); expect(l[0].x > 20 && l[0].x < 1580 && l[0].y > 100 && l[0].y < 700, `${w} on the picture, ${when}, turned ${turn}`).toBe(true); } } };
+  it('shows both all the way up, round and down, from any side', () => {
+    const b = new Sim({ scenario: 'booster', launch: true, wind: 'calm', seed: 4 }), a = new Autopilot(b); while (!b.separated) { a.update(); b.step(); }
+    const s = b.shipAway(), q = new Autopilot(s); let next = 0; while (s.orbitAt < 0 && s.met < 700) { q.update(); s.step(); if (s.met > next) { check(s, `climbing at ${s.met.toFixed(0)} s`); next = s.met + 25; } } check(s, 'in orbit');
+    const h = new Sim({ scenario: 'ship', orbit: true, seed: 1 }), p = new Autopilot(h); check(h, 'round orbit'); while (h.way) { p.update(); h.step(); if (p.phase === 'wait' && h.way && h.way.met - h.met > 200) h.coast(h.way.met - h.met - 150); } check(h, 'coming home');
+  }, 40000);
+  it('keeps them still on a round orbit while the ship moves on', () => {
+    const s = new Sim({ scenario: 'ship', orbit: true, seed: 1 }), c = new MapCam(), at = () => written(s, c).out.find((o) => o.t.startsWith('Perigee'))!; c.drag(0, 0); at(); const p = at(); s.coast(900); const q = at(); expect(Math.hypot(q.x - p.x, q.y - p.y)).toBeLessThan(60);
+  });
 });

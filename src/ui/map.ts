@@ -80,16 +80,34 @@ export function drawMap(x: CanvasRenderingContext2D, w: number, h: number, s: Si
   if (o.peri < TARGET.floor) { x.setLineDash(big ? [6, 7] : [3, 4]); x.strokeStyle = 'rgba(245,139,216,.85)'; x.lineWidth = big ? 1.8 : 1.2; trace(() => R_EARTH + TARGET.alt, 0); x.setLineDash([]); }
   // the path if the engines stopped now, above ground only
   const slr = (o.peri + R_EARTH) * (1 + o.e); x.strokeStyle = o.peri > TARGET.floor ? '#8fe3b0' : '#ffb547'; x.lineWidth = big ? 2.8 : 2; trace((nu) => slr / (1 + o.e * Math.cos(nu)), o.nu);
-  const mark = (p: Vector3, col: string, label: string, below = false, inward = false) => {
-    if (hidden(p)) return;
-    const [a, b] = at(p); x.fillStyle = col; x.beginPath(); x.arc(a, b, big ? 5 : 2.6, 0, 7); x.fill(); if (!big) return;
-    const d = Math.hypot(a - cx, b - cy) || 1, u = (a - cx) / d, l = (b - cy) / d; x.font = '600 16px "Barlow Semi Condensed", sans-serif'; x.textAlign = u > 0.3 ? 'left' : u < -0.3 ? 'right' : 'center'; x.textBaseline = 'middle'; x.strokeStyle = 'rgba(4,8,13,.85)'; x.lineWidth = 4;
-    const out = inward ? -20 : below ? 40 : 22; x.strokeText(label, a + u * 14, b + l * out); x.fillText(label, a + u * 14, b + l * out);
+  // where labels already stand, starting with the ship, so that none is written over another
+  const taken: [number, number, number, number][] = [], ship = at(st.r); if (big) taken.push([ship[0] - 13, ship[1] - 11, ship[0] + 13, ship[1] + 11]);
+  const mark = (p: Vector3, col: string, label: string, below = false, inward = false, tip = 0) => {
+    const far = hidden(p); if (far && !tip) return;
+    let [a, b] = at(p), aim = 0, out = false; const z = big ? 6.5 : 3.6;
+    if (tip && big && (a < 24 || a > w - 24 || b < ABOVE - 14 || b > ABOVE + clear)) {
+      // off the picture: wait at its edge, clear of the instruments, pointing the way
+      const m = ABOVE + clear / 2, dx = a - w / 2, dy = b - m, f = 1 / Math.hypot(dx / Math.max(80, w / 2 - 150), dy / (clear / 2 - 18)); if (f < 1) { a = w / 2 + dx * f; b = m + dy * f; aim = Math.atan2(dy, dx); out = true; }
+    }
+    x.save(); if (far) x.globalAlpha = big ? 0.6 : 0.5; // seen through the globe
+    x.fillStyle = col; x.beginPath(); if (out) { const c = Math.cos(aim), e = Math.sin(aim); x.moveTo(a + c * 11, b + e * 11); x.lineTo(a - c * 5 - e * 6, b - e * 5 + c * 6); x.lineTo(a - c * 5 + e * 6, b - e * 5 - c * 6); x.closePath(); }
+    else if (tip) { x.moveTo(a, b - tip * z); x.lineTo(a + z, b + tip * z * 0.8); x.lineTo(a - z, b + tip * z * 0.8); x.closePath(); x.strokeStyle = 'rgba(4,8,13,.85)'; x.lineWidth = big ? 3 : 1.5; x.stroke(); } else x.arc(a, b, big ? 5 : 2.6, 0, 7); x.fill();
+    if (big) {
+      x.globalAlpha = far ? 0.85 : 1;
+      const d = Math.hypot(a - cx, b - cy) || 1, u = out ? -Math.cos(aim) : (a - cx) / d, l = out ? 0 : (b - cy) / d; x.font = '600 16px "Barlow Semi Condensed", sans-serif'; x.textAlign = u > 0.3 ? 'left' : u < -0.3 ? 'right' : 'center'; x.textBaseline = 'middle'; x.strokeStyle = 'rgba(4,8,13,.85)'; x.lineWidth = 4;
+      const wide = x.measureText(label).width, tx = a + u * 14, x0 = u > 0.3 ? tx : u < -0.3 ? tx - wide : tx - wide / 2, first = b + l * (inward ? -20 : below ? 40 : 22);
+      const box = (y: number): [number, number, number, number] => [x0 - 3, y - 9, x0 + wide + 3, y + 9], free = (y: number) => taken.every((q) => { const r = box(y); return r[2] < q[0] || r[0] > q[2] || r[3] < q[1] || r[1] > q[3]; });
+      const ty = [first, ...[22, -22, 40, -40, 58, -58, 76, -76].map((o) => b + o)].find(free) ?? first; taken.push(box(ty), [a - 7, b - 7, a + 7, b + 7]); x.strokeText(label, tx, ty); x.fillText(label, tx, ty);
+    }
+    x.restore();
   };
-  if (o.e > 0.0004) { if (o.peri > 0) mark(o.p.clone().multiplyScalar(R_EARTH + o.peri), '#8cc8ff', `Low ${km(o.peri)}`); if (o.apo < 5e7) mark(o.p.clone().multiplyScalar(-(R_EARTH + o.apo)), '#8cc8ff', `High ${km(o.apo)}`, Math.abs(o.nu) > 2.6); }
   if (s.way && s.payload?.done && s.way.met - s.met < o.period) mark(ahead(st, s.way.met - s.met).r, '#ffb547', 'Burn');
   if (s.drop && big && Math.hypot(s.drop.along, s.drop.cross) > 400e3) mark(s.drop.at.clone().setY(s.drop.at.y + R_EARTH).applyAxisAngle(turned.axis, spin(s.met + s.drop.t).angle), '#ff7a66', 'Lands', true, true);
   if (big) mark(new Vector3(0, R_EARTH, 0).applyAxisAngle(turned.axis, turned.angle), '#f58bd8', 'Starbase', false, true);
+  // highest and lowest points, always shown: through the globe when they are behind it, or below ground before reaching orbit. A perfectly round orbit has neither, so there they keep to one spot
+  const low = o.e > 1e-6 ? o.p : new Vector3().crossVectors(earthAxes().north, n).normalize();
+  if (o.apo < 5e7) mark(low.clone().multiplyScalar(-(R_EARTH + o.apo)), '#8cc8ff', `Apogee ${km(o.apo)}`, false, false, 1);
+  mark(low.clone().multiplyScalar(R_EARTH + o.peri), '#8cc8ff', `Perigee ${km(o.peri)}`, false, false, -1);
   // the vehicle
   const [a, b] = at(st.r), z = big ? 9 : 5; x.save(); x.translate(a, b);
   if (cam) { cam.ship = [a, b]; x.rotate(Math.atan2(-st.v.dot(upW), st.v.dot(right))); if (hidden(st.r)) x.globalAlpha = 0.4; } // faint when it is round the far side

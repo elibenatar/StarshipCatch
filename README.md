@@ -44,7 +44,7 @@ There are three graphics levels. High Quality adds a clear winter landscape with
 | F2 | Performance readout |
 | Space, in orbit | Open the payload door and send out satellites, or pause |
 | V, C, drag, scroll | Camera (chase, onboard, ship or flap, tower, ground, drone; payload and satellite in orbit), recentre, orbit, zoom |
-| M | Map of the orbit, once flying the ship. Drag turns the globe, scroll zooms, double-click the ship to follow it or elsewhere to go back to the Earth, C recentres |
+| M | Map of the orbit, once flying the ship, with apogee and perigee always marked. Drag turns the globe, scroll zooms, double-click the ship to follow it or elsewhere to go back to the Earth, C recentres |
 | Esc, Backspace, H | Pause, restart, hide the display |
 
 Dragging the chase camera makes it a free camera: it holds its heading and elevation against the horizon until C hands it back.
